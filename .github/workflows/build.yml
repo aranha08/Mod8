@@ -9,6 +9,12 @@ on:
     branches: [main]
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      mac_runner:
+        description: "Apple Silicon runner image for the macOS build"
+        type: choice
+        options: [macos-15, macos-26, macos-latest]
+        default: macos-15
 
 env:
   JUCE_TAG: "8.0.15"
@@ -21,7 +27,7 @@ jobs:
       matrix:
         include:
           - name: macOS
-            os: macos-15  # Apple Silicon runner
+            os: ${{ inputs.mac_runner || 'macos-15' }}  # Apple Silicon runners only
             configure: -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
             exe: ""
             testdir: build/tests
