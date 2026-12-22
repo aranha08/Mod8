@@ -77,7 +77,7 @@ jobs:
             pv=pluginval.app/Contents/MacOS/pluginval
           else
             curl -sSL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
-            unzip -q pv.zip
+            7z x -y pv.zip > /dev/null   # Git Bash on Windows has no unzip
             pv=./pluginval.exe
           fi
           "$pv" --strictness-level 5 --validate-in-process --skip-gui-tests --output-dir pluginval-logs \
