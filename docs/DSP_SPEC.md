@@ -468,6 +468,40 @@ Tests: engine 84/84 (gcc and clang); plugin 21/21 (every factory preset and bank
 sparse reset; favourites; browser categories, search, load, star; header stepping incl. favourites only).
 ASan/UBSan clean.
 
+## 28. Full code review (round 21)
+
+All DSP, plugin and GUI code was read; each bug below was first shown by a failing test
+(`tests/TestReview.cpp`, "Review plugin" tests in `plugin/tests/PluginTests.cpp`) and then fixed.
+
+Sound and timing
+| Area | Fix |
+|---|---|
+| Slots | An effect loaded into a slot whose knob is already up starts at once (Stutter, Looper, Tape Stop stayed silent). Emptying a sounding slot and two quick effect changes fade instead of clicking: one 20 ms swap at a time, the newest request waits. A new effect never runs with the previous effect's parameter values (`SlotSettings::effectId`) |
+| Key Sync / Jump | The Key Sync wait follows transport jumps and tempo changes. Morph "Jump on ..." no longer misses a beat at odd tempos (`KeySync::gridLineWithin`) |
+| Stutter / loopers | A retrigger no longer clicks. Long rolls stay on the beat (they drifted 68 samples in 100 repeats at 127 bpm). Retrigger also works after the host loops back or in a count-in |
+| LFOs | One-shot can be switched off again. Smooth Random has no jumps with a phase offset, also on the right channel of Flanger / Phaser / Chorus. Saw sweeps in Flanger / Chorus are softened (3 ms) |
+| Dub delay | Ping-pong bounces a mono sound: input summed to mono, enters left. Times longer than the line are clamped |
+| Granulizer | Heavily overlapping grains keep their level. Position reaches back over the Shared buffer length (Settings), which nothing used before; Chain source: 1 bar. Rhythm Time look-backs follow it too (8 beats at most) |
+| Tuning | Comb and Tonal Delay stay in tune with damping (were 27-31 cents flat) |
+| Spectral Bank | Times and pitches glide (20 ms), no zipper noise |
+| Safety | Broken samples (NaN, infinity) from the host never enter an effect; an effect that blows up is restarted and the dry signal plays |
+| CPU | Ring Mod 3x lighter (pitch tracker only in Follow), Pattern Delay 30 % lighter. Heaviest effect about 2.5 % of a core at 48 kHz on the test machine |
+
+Plugin and GUI
+| Area | Fix |
+|---|---|
+| Sidechain | Works on mono tracks (its left channel was overwritten) |
+| Host bypass | As late as the plugin in Quality mode, so bypass stays aligned |
+| Typed values | "50%", "4.08 kHz" and names typed in the host are read correctly. Large values show as "4.08 kHz", not "4.08e+03 Hz" |
+| Matrix | A mapping belongs to the effect it was made for and rests while another one is loaded (it used to move to the same parameter number of the new effect). Dropping an LFO twice maps it once. LFO -> LFO mappings: depth and Remove in the target LFO's right-click menu, rings on Rate / Amount |
+| Morph | A project reopens with the Morph still in charge of its knobs. Recall works when the fader is already on that snapshot. Right-click the fader for MIDI Learn |
+| Presets | An effect preset without a bank brings the factory patterns; effect preset names are saved with the project; names with a dot keep their ending; a failed save is reported. Damaged files are repaired when loaded |
+| Tabs | Only one tab is lit; a snapshot click no longer recalls the previous one first |
+| Other | Every instance randomises differently; undo keeps the window size; Envelope knobs reset to their defaults on double-click; fast strokes in the step grid leave no gaps; far less work per GUI frame and per drag |
+| Factory | "First 16th Throw" (was "Last 16th Throw") and "Dub Echo Throw" now fire on every beat; "Metallic A" a little less feedback |
+
+Tests: engine 101/101 (gcc and clang), plugin 32/32, factory audit 0 problems (3 quiet vowel / band-pass warnings).
+
 ## 19. Open questions log (to revisit)
 
 1. Host start/stop buffer clearing - check in a DAW production session (round 2).
@@ -483,6 +517,7 @@ ASan/UBSan clean.
 11. Main page second look after rounds 17-19 (all other pages have had their second pass).
 12. Vowel filter (and narrow band-pass) level: about -25 dB on full drum loops - add level compensation? (round 20)
 13. Factory presets: audition and flag the ones that sound wrong (round 20).
+14. Morph "Store" saves the knob positions on screen, not what the Morph is playing while it is in charge - change? (round 21)
 
 ## 14. Roadmap for the remaining effects (my call, from the manuals)
 

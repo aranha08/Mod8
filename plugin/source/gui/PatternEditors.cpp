@@ -66,10 +66,10 @@ RhythmEditor::RhythmEditor (EditorContext& c) : ctx (c)
         b.setButtonText (String (k + 1));
         b.setRadioGroupId (40);
         b.setClickingTogglesState (true);
-        b.onClick = [this, k] {
+        onSelected (b, [this, k] {
             editing = k;
             rebuild();
-        };
+        });
         addAndMakeVisible (b);
     }
     for (Component* comp : std::initializer_list<Component*> { &steps, &copy, &paste, &addToOrder, &bankButton })
@@ -117,9 +117,9 @@ void RhythmEditor::showBankMenu()
             ctx.chooser = std::make_unique<FileChooser> ("Save rhythm bank", Mod8Processor::presetFolder ("Rhythm"), "*.json");
             ctx.chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::warnAboutOverwriting,
                                       [this, s = slot, t = type] (const FileChooser& fc) {
-                                          const auto file = fc.getResult().withFileExtension ("json");
+                                          const auto file = jsonFile (fc.getResult());
                                           if (file != File())
-                                              Mod8Processor::saveJson (ctx.proc.createRhythmBankPreset (s, t), file);
+                                              saveOrWarn (ctx.proc.createRhythmBankPreset (s, t), file);
                                       });
         }
         else if (id == 2)
@@ -286,13 +286,29 @@ void RhythmEditor::drawStep (Point<int> p, bool reset)
     auto& pat = b.patterns[(size_t) editing];
     const int n = std::max (1, pat.numSteps);
     const int i = jlimit (0, n - 1, (p.x - gridArea.getX()) * n / std::max (1, gridArea.getWidth()));
+    const int from = lastDrawn < 0 || lastDrawn >= n ? i : lastDrawn;
+    const float fromValue = lastDrawn < 0 ? 0.0f : lastValue;
     float v = reset ? resetValue() : jlimit (0.0f, 1.0f, 1.0f - (float) (p.y - gridArea.getY()) / (float) gridArea.getHeight()) * maxValue();
     if (type == 2)
         v = std::round (v);
-    if (std::abs (pat.values[(size_t) i] - v) < 1e-4f)
-        return;
-    pat.values[(size_t) i] = v;
-    submit (b);
+    lastDrawn = i;
+    lastValue = v;
+    bool changed = false;
+    // A fast stroke jumps over steps: draw a line through them.
+    for (int k = i;; k += from > i ? 1 : -1)
+    {
+        if (k == from && from != i)
+            break; // drawn before
+        float value = from == i ? v : v + (fromValue - v) * (float) (k - i) / (float) (from - i);
+        if (type == 2)
+            value = std::round (value);
+        changed = changed || std::abs (pat.values[(size_t) k] - value) >= 1e-4f;
+        pat.values[(size_t) k] = value;
+        if (from == i)
+            break;
+    }
+    if (changed)
+        submit (b);
 }
 
 void RhythmEditor::mouseDown (const MouseEvent& e)
@@ -302,6 +318,7 @@ void RhythmEditor::mouseDown (const MouseEvent& e)
     {
         ctx.proc.beginUndoStep();
         drawing = true;
+        lastDrawn = -1;
         drawStep (p, e.mods.isPopupMenu());
         return;
     }
@@ -474,9 +491,9 @@ void SliceEditor::showBankMenu()
             ctx.chooser = std::make_unique<FileChooser> ("Save slice bank", Mod8Processor::presetFolder ("Slice"), "*.json");
             ctx.chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::warnAboutOverwriting,
                                       [this, s = slot] (const FileChooser& fc) {
-                                          const auto file = fc.getResult().withFileExtension ("json");
+                                          const auto file = jsonFile (fc.getResult());
                                           if (file != File())
-                                              Mod8Processor::saveJson (ctx.proc.createSliceBankPreset (s), file);
+                                              saveOrWarn (ctx.proc.createSliceBankPreset (s), file);
                                       });
         }
         else if (id == 2)
@@ -597,7 +614,7 @@ void SliceEditor::mouseDown (const MouseEvent& e)
         const int current = bank().patterns[(size_t) idx].source[(size_t) k];
         for (int s = 0; s < 16; ++s)
             menu.addItem (s + 1, String (s + 1), true, s == current);
-        menu.showMenuAsync (PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (cellBounds (k))), [this, idx, k] (int id) {
+        menu.showMenuAsync (PopupMenu::Options().withTargetScreenArea (localAreaToGlobal (cellBounds (k))).withDeletionCheck (*this), [this, idx, k] (int id) {
             if (id <= 0)
                 return;
             auto b = std::make_shared<fx::SliceBank> (bank());

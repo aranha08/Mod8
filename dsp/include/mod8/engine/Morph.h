@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 
 namespace mod8
 {
@@ -157,6 +158,23 @@ public:
     }
 
     const float* get() const noexcept { return effective.data(); }
+
+    // Which knobs the Morph controls (bit k = knob k). Saved with the
+    // project, so it reopens with the same one in charge (round 21).
+    uint32_t morphOwnedMask() const noexcept
+    {
+        uint32_t m = 0;
+        for (int k = 0; k < kNumSlots; ++k)
+            if (fromMorph[(size_t) k])
+                m |= 1u << k;
+        return m;
+    }
+    void setMorphOwnedMask (uint32_t mask, const float knobs[kNumSlots], float morph) noexcept
+    {
+        reset (knobs, morph);
+        for (int k = 0; k < kNumSlots; ++k)
+            fromMorph[(size_t) k] = ((mask >> k) & 1u) != 0;
+    }
 
 private:
     std::array<float, kNumSlots> lastKnobs {}, effective {};

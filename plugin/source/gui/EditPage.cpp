@@ -132,7 +132,10 @@ void MappingList::rebuild()
             if (idx < rows.size())
             {
                 const auto entry = rows[idx].entry;
-                MessageManager::callAsync ([this, entry] { Mappings::remove (ctx.proc, entry); });
+                MessageManager::callAsync ([safe = SafePointer<MappingList> (this), entry] {
+                    if (safe != nullptr)
+                        Mappings::remove (safe->ctx.proc, entry);
+                });
             }
         };
         addAndMakeVisible (*row.depth);
@@ -268,7 +271,7 @@ EditPage::EditPage (EditorContext& c)
         t.setColour (TextButton::buttonColourId, theme::panelBottom);
         t.setColour (TextButton::buttonOnColourId, Colour (0xff2c2f37));
         t.setColour (TextButton::textColourOnId, theme::text);
-        t.onClick = [this, s] { setSlot (s); };
+        onSelected (t, [this, s] { setSlot (s); });
         addAndMakeVisible (t);
     }
     advancedToggle.onClick = [this] {
@@ -329,8 +332,8 @@ EditPage::EditPage (EditorContext& c)
         b->setClickingTogglesState (true);
         addAndMakeVisible (*b);
     }
-    tailCut.onClick = [this] { ctx.proc.modifyState ("Tail", [this] (PluginState& s) { s.slots[(size_t) slot].tailMode = TailMode::Cut; }); };
-    tailRing.onClick = [this] { ctx.proc.modifyState ("Tail", [this] (PluginState& s) { s.slots[(size_t) slot].tailMode = TailMode::RingOut; }); };
+    onSelected (tailCut, [this] { ctx.proc.modifyState ("Tail", [this] (PluginState& s) { s.slots[(size_t) slot].tailMode = TailMode::Cut; }); });
+    onSelected (tailRing, [this] { ctx.proc.modifyState ("Tail", [this] (PluginState& s) { s.slots[(size_t) slot].tailMode = TailMode::RingOut; }); });
 
     for (auto* b : { &srcPlugin, &srcChain })
     {
@@ -347,8 +350,8 @@ EditPage::EditPage (EditorContext& c)
         p->setValueNotifyingHost (v);
         p->endChangeGesture();
     };
-    srcPlugin.onClick = [setSource] { setSource (0.0f); };
-    srcChain.onClick = [setSource] { setSource (1.0f); };
+    onSelected (srcPlugin, [setSource] { setSource (0.0f); });
+    onSelected (srcChain, [setSource] { setSource (1.0f); });
     srcPlugin.setTooltip ("Record from the plugin input (shared buffer)");
     srcChain.setTooltip ("Record what reaches this slot (hears the effects before it)");
 
@@ -573,6 +576,12 @@ void EditPage::refresh()
             if (base != c.lastBase) // rings follow the knob while it is turned
                 decorate (c, e);
         }
+    if (sourceParam >= 0 && e >= 0) // the host may automate it
+    {
+        const bool chain = ctx.proc.hostParameter (ctx.layout().effectParamIndex (slot, e, sourceParam))->getValue() > 0.5f;
+        if (chain != srcChain.getToggleState())
+            (chain ? srcChain : srcPlugin).setToggleState (true, dontSendNotification);
+    }
     if (sliceEditor.isVisible())
         sliceEditor.refresh(); // follows Type + Pattern and the captured audio
 }

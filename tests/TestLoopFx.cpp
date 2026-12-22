@@ -126,6 +126,7 @@ TEST_CASE ("Granulizer: pitch, position scrub and spray")
     }
     {
         Harness h (std::make_unique<GranulizerEffect>());
+        h.history.setLengthBars (1);            // Position scrubs over the shared buffer
         h.set (GranulizerEffect::Mode, 1.0f);   // Position
         h.set (GranulizerEffect::Amount, 0.25f); // 1/4 bar = 24000 back
         auto l = chirp (96000);

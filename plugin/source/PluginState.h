@@ -24,6 +24,7 @@ struct SlotState
     NoteValue keySync;
     float activationThreshold = 0.0f;
     TailMode tailMode = TailMode::Cut;
+    juce::String presetName; // the effect preset last loaded or saved
 
     // Pattern banks (immutable; edits replace them).
     std::array<std::shared_ptr<const fx::RhythmBank>, 3> rhythmBanks; // Volume, Filter, Time

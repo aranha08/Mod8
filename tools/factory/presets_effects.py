@@ -68,7 +68,7 @@ def build(f):
       reso=0.1, drive=12.0, macro={"cutoff": 0.0, "reso": 0.3})
     e("filter", "Warm Low-pass", "Gentle 12 dB low-pass with a little drive.", type="LP 12", drive=9.0, reso=0.2)
 
-    e("comb", "Metallic A", "A comb tuned to A3 - metallic ring.", tune="Note", note=57, feedback=0.85)
+    e("comb", "Metallic A", "A comb tuned to A3 - metallic ring.", tune="Note", note=57, feedback=0.78)
     e("comb", "Negative Hollow", "Negative feedback for a hollow, odd-harmonic tone.", freq=300.0, feedback=-0.8)
     e("comb", "Resonant Sub", "Deep comb at C2 with damped highs.", tune="Note", note=36, feedback=0.9, damping=0.6)
     e("comb", "Wide Shimmer Comb", "Two slightly detuned combs spread across the stereo field.", tune="Note", note=69,
@@ -118,7 +118,7 @@ def build(f):
     e("dub", "Dub Throw 1/4.", "Dotted-quarter dub echo.", timeL="1/4.", timeR="1/4.", feedback=0.6)
     e("dub", "Ping Pong 1/8", "Ping-pong 1/8 echoes.", timeL="1/8", timeR="1/8", pingpong="On")
     e("dub", "Pitch Down Dub", "Each echo a fourth lower, filter following.", pitch=-5.0, follow="With Pitch")
-    e("dub", "Last 16th Throw", "Catches one 1/16 per beat and echoes it.", gate="1/16 once", feedback=0.7)
+    e("dub", "First 16th Throw", "Catches the first 1/16 of every beat and echoes it.", gate="1/16 ---", feedback=0.55)
     e("dub", "Dark Tape Echo", "Low-passed dotted-1/8 echoes.", timeL="1/8.", timeR="1/8.", filter="Low-pass",
       cutoff=1500.0, feedback=0.7)
 

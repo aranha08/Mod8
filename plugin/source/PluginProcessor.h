@@ -25,6 +25,7 @@ public:
     void begin (const juce::String& current);
     void end (const juce::String& current);
     bool isOpen() const noexcept { return depth > 0; }
+    bool closesNext() const noexcept { return depth == 1; } // the next end() finishes the step
     bool undo (const juce::String& current, juce::String& out);
     bool redo (const juce::String& current, juce::String& out);
     bool canUndo() const noexcept { return ! past.empty(); }
@@ -49,6 +50,7 @@ public:
     void releaseResources() override {}
     bool isBusesLayoutSupported (const BusesLayout& layouts) const override;
     void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
     juce::AudioProcessorEditor* createEditor() override;
     bool hasEditor() const override { return true; }
     const juce::String getName() const override { return "Mod8"; }
@@ -113,7 +115,10 @@ public:
     // `key` / `name` identify it for the preset display (round 20).
     void loadGlobalPreset (const juce::var& preset, const juce::String& key = {}, const juce::String& name = {});
     juce::var createEffectPreset (int slot) const;
-    void loadEffectPreset (int slot, const juce::var& preset);
+    void loadEffectPreset (int slot, const juce::var& preset, const juce::String& name = {});
+    // Moves the Morph fader to a stored snapshot and puts the Morph in charge
+    // of all 8 knobs (also when the fader was already there).
+    void recallSnapshot (int snapshot);
     // Pattern bank presets (Rhythm: one per rhythm type; Slice). Loading
     // refuses a bank of another rhythm type and returns false.
     juce::var createRhythmBankPreset (int slot, int type) const;
@@ -168,9 +173,12 @@ private:
     void publish();
     void createEffectInstance (int slot);
     juce::String serialiseForUndo() const;
-    void applyFullState (const juce::var& v, bool asPreset);
+    enum class Restore { Session, Preset, Undo };
+    void applyFullState (const juce::var& v, Restore kind);
+    void prepareLatency();                                          // reported latency + bypass delay
+    void delayInput (juce::AudioBuffer<float>& main, bool replace); // keeps the bypass delay fed
     juce::var paramsToVar() const;
-    void paramsFromVar (const juce::var& v);
+    void paramsFromVar (const juce::var& v, bool resetMissing);
     juce::var midiToVar() const;
     void midiFromVar (const juce::var& v);
 
@@ -215,9 +223,11 @@ private:
 
     UndoStack undoStack;
     bool restoring = false;
-    std::mt19937 rng { 0x6d6f6438u };
+    std::mt19937 rng { std::random_device {}() };
 
-    juce::AudioBuffer<float> monoScratch;
+    juce::AudioBuffer<float> sidechainCopy; // mono input: the host's channels overlap
+    juce::AudioBuffer<float> bypassDelay;   // Quality mode: bypass must be as late as the effect
+    int bypassPos = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (Mod8Processor)
 };

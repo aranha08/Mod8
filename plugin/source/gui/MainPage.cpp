@@ -73,7 +73,7 @@ HeaderBar::HeaderBar (EditorContext& c) : Page (c)
         t.setColour (TextButton::buttonOnColourId, Colour (0xff2c2f37));
         t.setColour (TextButton::textColourOnId, theme::text);
         t.setColour (TextButton::textColourOffId, theme::textDim);
-        t.onClick = [this, i] { ctx.showPage (i); };
+        onSelected (t, [this, i] { ctx.showPage (i); });
         addAndMakeVisible (t);
     }
     for (auto* b : { &presetPrev, &presetNext, &presetName, &browse, &random, &undo, &redo })
@@ -115,8 +115,8 @@ HeaderBar::HeaderBar (EditorContext& c) : Page (c)
     }
     live.setTooltip ("Zero latency, for live playing");
     quality.setTooltip ("Small fixed latency, best sound");
-    live.onClick = [this] { ctx.proc.modifyState ("Live mode", [] (PluginState& s) { s.settings.quality = QualityMode::Live; }); };
-    quality.onClick = [this] { ctx.proc.modifyState ("Quality mode", [] (PluginState& s) { s.settings.quality = QualityMode::Quality; }); };
+    onSelected (live, [this] { ctx.proc.modifyState ("Live mode", [] (PluginState& s) { s.settings.quality = QualityMode::Live; }); });
+    onSelected (quality, [this] { ctx.proc.modifyState ("Quality mode", [] (PluginState& s) { s.settings.quality = QualityMode::Quality; }); });
     tabs[0].setToggleState (true, dontSendNotification);
 }
 
@@ -127,13 +127,18 @@ void HeaderBar::rebuild()
     const bool q = ctx.proc.getState().settings.quality == QualityMode::Quality;
     live.setToggleState (! q, dontSendNotification);
     quality.setToggleState (q, dontSendNotification);
-    undo.setEnabled (ctx.proc.canUndo());
-    redo.setEnabled (ctx.proc.canRedo());
-    tabs[2].setButtonText (ctx.proc.anySolo() ? "Routing (solo)" : "Routing");
+    refresh();
     const auto& st = ctx.proc.getState();
     presetName.setButtonText (st.presetName.isNotEmpty() ? st.presetName : String ("Init"));
     favourite.setEnabled (st.presetKey.isNotEmpty());
     favourite.setToggleState (st.presetKey.isNotEmpty() && plugin::isFavourite (st.presetKey), dontSendNotification);
+}
+
+void HeaderBar::refresh()
+{
+    undo.setEnabled (ctx.proc.canUndo());
+    redo.setEnabled (ctx.proc.canRedo());
+    tabs[2].setButtonText (ctx.proc.anySolo() ? "Routing (solo)" : "Routing");
 }
 
 void HeaderBar::paint (Graphics& g)
@@ -248,12 +253,13 @@ void HeaderBar::showPresetMenu()
             chooser = std::make_unique<FileChooser> ("Save preset", Mod8Processor::presetFolder ("Global"), "*.json");
             chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::warnAboutOverwriting,
                                   [this] (const FileChooser& fc) {
-                                      const auto file = fc.getResult().withFileExtension ("json");
+                                      const auto file = jsonFile (fc.getResult());
                                       if (file == File())
                                           return;
                                       auto preset = ctx.proc.createGlobalPreset();
                                       preset.getDynamicObject()->setProperty ("name", file.getFileNameWithoutExtension());
-                                      Mod8Processor::saveJson (preset, file);
+                                      if (! saveOrWarn (preset, file))
+                                          return;
                                       const auto name = file.getFileNameWithoutExtension();
                                       const auto key = "user:" + file.getFullPathName();
                                       ctx.proc.modifyState ("Preset name", [name, key] (PluginState& st) {
@@ -339,13 +345,19 @@ void SlotPanel::rebuild()
     presetButton.setButtonText ("Preset: " + ctx.slotPresetName (slot));
     syncButton.setButtonText ("Sync " + noteName (ctx.proc.getState().slots[(size_t) slot].keySync));
 
+    updateRings();
+    repaint();
+}
+
+void SlotPanel::updateRings()
+{
     std::vector<ParamKnob::Ring> rings;
     const float base = ctx.proc.hostParameter (ctx.layout().indexOf (ParameterLayout::knobId (slot)))->getValue();
     for (const auto& e : Mappings::forSlot (ctx.proc, slot))
         if (e.kind == Mappings::Entry::Kind::Matrix && e.targetName == "Main knob")
-            rings.push_back ({ base, jlimit (0.0f, 1.0f, base + e.amount), e.colour });
+            rings.push_back ({ jlimit (0.0f, 1.0f, e.unipolar ? base : base - e.amount), jlimit (0.0f, 1.0f, base + e.amount), e.colour });
     knob.setRings (std::move (rings));
-    repaint();
+    ringBase = base;
 }
 
 void SlotPanel::refresh()
@@ -357,6 +369,8 @@ void SlotPanel::refresh()
         repaint (0, 0, 60, 40);
     }
     knob.setLiveValue (ctx.proc.getEngine().getGuiKnob (slot));
+    if (ctx.proc.hostParameter (ctx.layout().indexOf (ParameterLayout::knobId (slot)))->getValue() != ringBase)
+        updateRings(); // the rings follow the knob
 }
 
 void SlotPanel::paint (Graphics& g)
@@ -453,6 +467,7 @@ GlobalPanel::GlobalPanel (EditorContext& c) : ctx (c)
     morph.setSliderStyle (Slider::LinearHorizontal);
     morph.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
     morphAttachment = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (ctx.params(), "morph", morph);
+    morph.onRightClick = [this] { ctx.paramMenu (ctx.layout().indexOf ("morph")); };
     addAndMakeVisible (morph);
 
     glide.setClickingTogglesState (true);
@@ -481,7 +496,7 @@ GlobalPanel::GlobalPanel (EditorContext& c) : ctx (c)
         b.setButtonText (String (k + 1));
         b.setRadioGroupId (3);
         b.setClickingTogglesState (true);
-        b.onClick = [this, k] { recallSnapshot (k); };
+        onSelected (b, [this, k] { recallSnapshot (k); });
         addAndMakeVisible (b);
     }
     snapshots[0].setToggleState (true, dontSendNotification);
@@ -508,13 +523,7 @@ void GlobalPanel::rebuild()
 void GlobalPanel::recallSnapshot (int k)
 {
     selectedSnapshot = k;
-    const float v = Morph::faderFor (k, ctx.proc.getState().morph);
-    if (v < 0.0f)
-        return; // empty: only selected (for Store)
-    auto* p = ctx.proc.hostParameter (ctx.layout().indexOf ("morph"));
-    p->beginChangeGesture();
-    p->setValueNotifyingHost (v);
-    p->endChangeGesture();
+    ctx.proc.recallSnapshot (k); // (an empty one is only selected, for Store)
 }
 
 void GlobalPanel::refresh()

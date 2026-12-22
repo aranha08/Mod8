@@ -32,6 +32,20 @@ struct KeySync
         // Snap anything within half a sample to "now".
         return samples < 0.5 ? 0 : (int64_t) std::llround (samples);
     }
+
+    // True if a grid line falls inside the next `numSamples` samples from
+    // the transport position (start included, end excluded). Consecutive
+    // blocks never miss a line, also when it falls between two samples.
+    static bool gridLineWithin (const TransportInfo& t, NoteValue division, int numSamples) noexcept
+    {
+        if (division.isOff() || ! t.isPlaying)
+            return true;
+        const double grid = division.quarters (t);
+        if (grid <= 0.0)
+            return true;
+        const double nextLine = std::ceil (t.ppqAtBlockStart / grid - 1e-9) * grid;
+        return nextLine < t.ppqAt (numSamples);
+    }
 };
 
 } // namespace mod8

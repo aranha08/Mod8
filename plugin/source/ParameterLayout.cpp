@@ -12,6 +12,56 @@ constexpr int kParamVersion = 1;
 juce::ParameterID pid (const juce::String& id) { return { id, kParamVersion }; }
 
 juce::String slotName (int s) { return "S" + juce::String (s + 1); }
+
+// "50%", "50" and "0.5" all mean one half.
+float percentFromText (const juce::String& text)
+{
+    const float v = text.getFloatValue();
+    const bool fraction = ! text.containsChar ('%') && text.containsChar ('.') && std::abs (v) <= 1.0f;
+    return fraction ? v : v * 0.01f;
+}
+
+double numberFromText (const juce::String& text)
+{
+    const auto unit = text.trim().trimCharactersAtStart ("+-0123456789.eE ");
+    return text.getDoubleValue() * (unit.startsWithIgnoreCase ("k") ? 1000.0 : 1.0);
+}
+
+// Finds the value whose own text is (or is nearest to) what was typed.
+float valueFromText (const Effect& fx, size_t p, const ParamDesc& d, const juce::String& typed)
+{
+    auto textAt = [&] (float n) {
+        char buf[64] = {};
+        fx.valueText (p, n, buf, sizeof (buf));
+        return juce::String (buf);
+    };
+    // The exact text: the middle of the range that shows it.
+    const auto wanted = typed.trim();
+    const int steps = d.isDiscrete() ? d.numSteps - 1 : 1000;
+    int first = -1, last = -1;
+    for (int i = 0; i <= steps; ++i)
+        if (textAt ((float) i / (float) std::max (1, steps)).equalsIgnoreCase (wanted))
+        {
+            first = first < 0 ? i : first;
+            last = i;
+        }
+        else if (first >= 0)
+            break;
+    if (first >= 0)
+        return d.fromNormalised ((float) (first + last) * 0.5f / (float) std::max (1, steps));
+
+    // A number: search the position whose text shows it.
+    const double target = numberFromText (wanted);
+    const bool rising = numberFromText (textAt (1.0f)) >= numberFromText (textAt (0.0f));
+    float lo = 0.0f, hi = 1.0f;
+    for (int i = 0; i < 24; ++i)
+    {
+        const float mid = 0.5f * (lo + hi);
+        const double v = numberFromText (textAt (mid));
+        ((rising ? v < target : v > target) ? lo : hi) = mid;
+    }
+    return d.fromNormalised (hi);
+}
 } // namespace
 
 const ParameterLayout& ParameterLayout::get()
@@ -105,7 +155,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterLayout::create() co
         if (unit == "dB")
             attributes = attributes.withStringFromValueFunction ([] (float v, int) { return String (v, 1) + " dB"; });
         else
-            attributes = attributes.withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v * 100.0f)) + "%"; });
+            attributes = attributes.withStringFromValueFunction ([] (float v, int) { return String (roundToInt (v * 100.0f)) + "%"; })
+                             .withValueFromStringFunction (percentFromText);
         return std::make_unique<AudioParameterFloat> (pid (p.id), p.name, NormalisableRange<float> (lo, hi), def, attributes);
     };
 
@@ -176,13 +227,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ParameterLayout::create() co
                         proto->valueText ((size_t) p, d->toNormalised (v), buf, sizeof (buf));
                         return String (buf);
                     })
-                    .withValueFromStringFunction ([d] (const String& text) {
-                        if (d->choiceNames != nullptr)
-                            for (int c = 0; c < d->numSteps; ++c)
-                                if (text.trim().equalsIgnoreCase (d->choiceNames[c]))
-                                    return d->minValue + (float) c;
-                        return text.getFloatValue();
-                    });
+                    .withValueFromStringFunction ([proto, p, d] (const String& text) { return valueFromText (*proto, (size_t) p, *d, text); });
 
                 fxGroup->addChild (std::make_unique<AudioParameterFloat> (pid (info.id), info.name, range,
                                                                           d->defaultValue, attributes));

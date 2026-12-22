@@ -19,10 +19,25 @@ String noteName (NoteValue v)
     return s;
 }
 
+File jsonFile (const File& chosen)
+{
+    if (chosen == File() || chosen.hasFileExtension ("json"))
+        return chosen;
+    return chosen.getSiblingFile (chosen.getFileName() + ".json");
+}
+
+bool saveOrWarn (const var& v, const File& file)
+{
+    if (Mod8Processor::saveJson (v, file))
+        return true;
+    AlertWindow::showMessageBoxAsync (MessageBoxIconType::WarningIcon, "Mod8", "Could not save " + file.getFullPathName());
+    return false;
+}
+
 String EditorContext::slotPresetName (int slot) const
 {
-    const int e = proc.getState().slots[(size_t) slot].effect;
-    return e >= 0 && presetEffects[(size_t) slot] == e + 1 ? presetNames[(size_t) slot] : String ("Default");
+    const auto& s = proc.getState().slots[(size_t) slot];
+    return s.effect >= 0 && s.presetName.isNotEmpty() ? s.presetName : String ("Default");
 }
 
 void showEffectMenu (EditorContext& ctx, int slot, Component& target)
@@ -72,26 +87,25 @@ void showEffectPresetMenu (EditorContext& ctx, int slot, Component& target)
     }
     menu.addSeparator();
     menu.addItem (1, "Save effect preset as...");
-    auto setName = [&ctx, slot, e] (const String& name) {
-        ctx.presetNames[(size_t) slot] = name;
-        ctx.presetEffects[(size_t) slot] = e + 1;
-        ++ctx.guiVersion;
-    };
-    menu.showMenuAsync (PopupMenu::Options().withTargetComponent (&target), [&ctx, slot, items, setName] (int id) {
+
+    menu.showMenuAsync (PopupMenu::Options().withTargetComponent (&target), [&ctx, slot, items] (int id) {
         if (id >= 100 && id - 100 < (int) items.size())
         {
             const auto& item = items[(size_t) (id - 100)];
-            ctx.proc.loadEffectPreset (slot, item.load());
-            setName (item.name);
+            ctx.proc.loadEffectPreset (slot, item.load(), item.name);
         }
         else if (id == 1)
         {
             ctx.chooser = std::make_unique<FileChooser> ("Save effect preset", Mod8Processor::presetFolder ("Effect"), "*.json");
             ctx.chooser->launchAsync (FileBrowserComponent::saveMode | FileBrowserComponent::warnAboutOverwriting,
-                                      [&ctx, slot, setName] (const FileChooser& fc) {
-                                          const auto file = fc.getResult().withFileExtension ("json");
-                                          if (file != File() && Mod8Processor::saveJson (ctx.proc.createEffectPreset (slot), file))
-                                              setName (file.getFileNameWithoutExtension());
+                                      [&ctx, slot] (const FileChooser& fc) {
+                                          const auto file = jsonFile (fc.getResult());
+                                          if (file == File() || ! saveOrWarn (ctx.proc.createEffectPreset (slot), file))
+                                              return;
+                                          const auto name = file.getFileNameWithoutExtension();
+                                          ctx.proc.modifyState ("Effect preset name", [slot, name] (plugin::PluginState& s) {
+                                              s.slots[(size_t) slot].presetName = name;
+                                          });
                                       });
         }
     });

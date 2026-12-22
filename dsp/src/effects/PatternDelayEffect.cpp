@@ -163,7 +163,16 @@ void PatternDelayEffect::process (const StereoBlock& io, const float* p, const P
     }
 
     const double halfWindow = heads[0][0].getWindow() * 0.5;
-
+    double ratios[kNumTaps];
+    bool pitchedTap[kNumTaps];
+    float panL[kNumTaps], panR[kNumTaps];
+    for (int k = 0; k < kNumTaps; ++k)
+    {
+        const double semis = pat.taps[(size_t) k].semis * amount;
+        pitchedTap[k] = std::abs (semis) > 0.01;
+        ratios[k] = std::pow (2.0, semis / 12.0);
+        panGains (pat.taps[(size_t) k].pan, panL[k], panR[k]);
+    }
     for (int i = 0; i < io.numSamples; ++i)
     {
         const double u = timeSmoother.process (unit);
@@ -176,17 +185,16 @@ void PatternDelayEffect::process (const StereoBlock& io, const float* p, const P
             const float gain = tapGains[(size_t) k];
             const Tap& tap = pat.taps[(size_t) k];
             const double delay = std::max (1.0, tap.time * u); // delay 0 = this sample
-            const double semis = tap.semis * amount;
-            const bool pitched = std::abs (semis) > 0.01;
-            const double ratio = std::pow (2.0, semis / 12.0);
-
+            const bool pitched = pitchedTap[k];
+            if (! pitched && gain <= 0.0f && k != lastTap)
+                continue; // silent and nothing to keep running
             float v[2];
             for (int c = 0; c < 2; ++c)
             {
                 // Taps always advance their pitch heads so switching taps
                 // on/off or changing Amount never jumps.
                 if (pitched)
-                    v[c] = heads[(size_t) c][(size_t) k].read (lines[(size_t) c], sinc, std::max (8.0, delay - halfWindow), ratio);
+                    v[c] = heads[(size_t) c][(size_t) k].read (lines[(size_t) c], sinc, std::max (8.0, delay - halfWindow), ratios[k]);
                 else
                     v[c] = lines[(size_t) c].readSinc (sinc, delay);
             }
@@ -198,10 +206,8 @@ void PatternDelayEffect::process (const StereoBlock& io, const float* p, const P
             }
             if (gain <= 0.0f)
                 continue;
-            float gl, gr;
-            panGains (tap.pan, gl, gr);
-            outL += v[0] * gain * gl;
-            outR += v[1] * gain * gr;
+            outL += v[0] * gain * panL[k];
+            outR += v[1] * gain * panR[k];
         }
         io.ch[0][i] = outL;
         io.ch[1][i] = outR;

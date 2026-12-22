@@ -127,8 +127,9 @@ void PitchDubDelay::process (const StereoBlock& io, const float* p, const Proces
     const double tl = delaySamples (sync, d[TimeL].toIndex (p[TimeL]), d[TimeLms].fromNormalised (p[TimeLms]), ctx.transport, sampleRate);
     const double tr = link ? tl
                            : delaySamples (sync, d[TimeR].toIndex (p[TimeR]), d[TimeRms].fromNormalised (p[TimeRms]), ctx.transport, sampleRate);
-    const double target[2] = { tl, tr };
-
+    // Very slow tempos: the longest time the lines can hold.
+    const double longest = std::max (kMaxSyncSeconds, 2.0) * sampleRate;
+    const double target[2] = { std::min (tl, longest), std::min (tr, longest) };
     const float fb = d[Feedback].fromNormalised (p[Feedback]);
     const int gateChoice = d[InputGate].toIndex (p[InputGate]);
     const double semis = d[Pitch].fromNormalised (p[Pitch]);
@@ -147,11 +148,12 @@ void PitchDubDelay::process (const StereoBlock& io, const float* p, const Proces
     const double k = 1.0 / (0.7071 + 6.0 * d[Resonance].fromNormalised (p[Resonance]));
     const double a1 = 1.0 / (1.0 + g * (g + k)), a2 = g * a1, a3 = g * a2;
 
-    silenceWindow = std::max (0.2, 2.5 * std::max (tl, tr) / sampleRate);
+    silenceWindow = std::max (0.2, 2.5 * std::max (target[0], target[1]) / sampleRate);
+
     if (first)
     {
-        time[0].reset (tl);
-        time[1].reset (tr);
+        time[0].reset (target[0]);
+        time[1].reset (target[1]);
         first = false;
     }
 
@@ -188,11 +190,14 @@ void PitchDubDelay::process (const StereoBlock& io, const float* p, const Proces
             out[c] = (float) y;
         }
 
-        // Feed the lines (ping-pong crosses the feedback over).
+        // Feed the lines. Ping-pong: the sound enters on the left (summed to
+        // mono) and the feedback crosses over, so it bounces L, R, L, R.
+        const float mono = 0.5f * (io.ch[0][i] + io.ch[1][i]);
         for (int c = 0; c < 2; ++c)
         {
             const float back = out[pingPong ? 1 - c : c];
-            lines[(size_t) c].push ((float) (io.ch[c][i] * gateGain) + std::tanh (fb * back));
+            const float in = pingPong ? (c == 0 ? mono : 0.0f) : io.ch[c][i];
+            lines[(size_t) c].push ((float) (in * gateGain) + std::tanh (fb * back));
             io.ch[c][i] = out[c];
         }
     }

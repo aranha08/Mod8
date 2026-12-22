@@ -16,7 +16,7 @@ namespace mod8::fx
 // feedback delay network (Householder matrix, modulated lines, damping in
 // the loop) -> width -> high cut. Decay 0.1 .. 20 s (RT60).
 // Shimmer: a pitch shifter on the tank output fed back into the tank
-// (amount + interval), available in every mode. Freeze holds the tank
+// (amount + interval), in the Shimmer mode. Freeze holds the tank
 // forever (input muted, no loss).
 class ReverbEffect final : public Effect
 {

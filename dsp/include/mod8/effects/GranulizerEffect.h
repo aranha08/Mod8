@@ -12,7 +12,8 @@ namespace mod8::fx
 // Granular time/pitch effect (Turnado Granulizer style).
 //  - Stretch: the play head moves at (1 - Amount) x normal speed
 //    (Amount 100% = frozen), grains keep the pitch.
-//  - Position: the play head sits Amount x 1 bar behind "now" (scrub).
+//  - Position: the play head sits Amount x the shared buffer length (1 bar
+//    for the Chain source) behind "now" (scrub).
 // Grains: size, spacing (Distance), direction (forward / backward /
 // ping-pong), pitch, window shape, and Spray (random position + pitch per
 // grain). Passes the dry input until the buffer holds the audio it needs.

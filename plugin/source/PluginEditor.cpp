@@ -107,8 +107,7 @@ void Mod8Editor::rebuildAll()
     else if (! wantTips)
         tooltips.reset();
     header.rebuild();
-    for (auto* page : pages)
-        page->rebuild();
+    pages[(size_t) currentPage]->rebuild(); // the others rebuild when they are shown
     lfoStrip.rebuild();
 }
 
@@ -122,7 +121,7 @@ void Mod8Editor::timerCallback()
     }
     else
     {
-        header.rebuild(); // undo / redo availability
+        header.refresh(); // undo / redo availability
     }
     pages[(size_t) currentPage]->refresh();
     lfoStrip.refresh();
@@ -144,7 +143,7 @@ void Mod8Editor::showParamMenu (int layoutIndex)
     if (mappedCc >= 0)
         menu.addItem (2, "Clear MIDI (CC " + String (mappedCc) + ")");
     menu.addItem (3, "Reset to default");
-    menu.showMenuAsync (PopupMenu::Options(), [this, layoutIndex, mappedCc] (int id) {
+    menu.showMenuAsync (PopupMenu::Options().withMousePosition().withDeletionCheck (*this), [this, layoutIndex, mappedCc] (int id) {
         if (id == 1)
         {
             if (processor.isLearning())

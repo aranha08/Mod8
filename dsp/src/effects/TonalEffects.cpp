@@ -144,7 +144,9 @@ void TonalDelay::process (const StereoBlock& io, const float* p, const ProcessCo
     for (int c = 0; c < 2; ++c)
     {
         const double note = noteFor (stepsLR[c], unit, octave, ctx.transport.keyRoot, ctx.transport.keyScale);
-        target[c] = sampleRate / std::clamp (midiToHz (note), 20.0, 5000.0);
+        const double hz = std::clamp (midiToHz (note), 20.0, 5000.0);
+        // (Hold switches the damping off.)
+        target[c] = sampleRate / hz - onePoleDelay (dampCoef * (1.0 - holdAmount.getTarget()), hz, sampleRate);
         if (first)
             delay[(size_t) c].reset (target[c]);
     }
@@ -312,21 +314,22 @@ void RingModEffect::process (const StereoBlock& io, const float* p, const Proces
         if (kChords[chord][v] >= 0)
             ratios[nVoices++] = std::pow (2.0, kChords[chord][v] / 12.0);
 
+    double fixedTarget = 0.0;
+    if (tune == 0)
+        fixedTarget = d[Frequency].fromNormalised (p[Frequency]) * std::pow (2.0, fine / 12.0);
+    else if (tune == 1)
+        fixedTarget = midiToHz (std::round (d[Note].fromNormalised (p[Note])) + fine);
+    const double followRatio = std::pow (2.0, (d[FollowInterval].fromNormalised (p[FollowInterval]) + fine) / 12.0);
+
     for (int i = 0; i < io.numSamples; ++i)
     {
-        const float mono = 0.5f * (io.ch[0][i] + io.ch[1][i]);
-        tracker.push (mono);
-
-        double target;
-        if (tune == 0)
-            target = d[Frequency].fromNormalised (p[Frequency]) * std::pow (2.0, fine / 12.0);
-        else if (tune == 1)
-            target = midiToHz (std::round (d[Note].fromNormalised (p[Note])) + fine);
-        else
+        double target = fixedTarget;
+        if (tune == 2) // the pitch tracker only runs when it is needed
         {
+            tracker.push (0.5f * (io.ch[0][i] + io.ch[1][i]));
             if (tracker.pitchHz() > 0.0)
                 heldFreq = tracker.pitchHz();
-            target = heldFreq * std::pow (2.0, (d[FollowInterval].fromNormalised (p[FollowInterval]) + fine) / 12.0);
+            target = heldFreq * followRatio;
         }
         target = std::clamp (target, 1.0, sampleRate * 0.25);
         if (first)
@@ -419,6 +422,7 @@ void SpectralBank::reset() noexcept
     for (auto& side : bands)
         for (auto& b : side)
             b = {};
+    smoothDelay.fill (-1.0);
     lastOut = {};
 }
 
@@ -462,11 +466,27 @@ void SpectralBank::process (const StereoBlock& io, const float* p, const Process
         if (pan == 2) panPos = nBands > 1 ? -1.0f + 2.0f * (float) b / (float) (nBands - 1) : 0.0f;
         panGains (panPos, gl[b], gr[b]);
     }
+    if (mode != lastMode)
+    {
+        smoothDelay.fill (-1.0); // different kind of delay: start there
+        lastMode = mode;
+    }
+    for (int b = 0; b < kMaxBands; ++b)
+        if (on[b] && smoothDelay[(size_t) b] < 0.0)
+            smoothDelay[(size_t) b] = dly[b];
+    const double glide = std::exp (-1.0 / (0.02 * sampleRate)); // no zipper when a time or pitch moves
+
     const float norm = 1.0f / std::sqrt ((float) std::max (1, nBands));
 
     for (int i = 0; i < io.numSamples; ++i)
     {
         float out[2] = { 0.0f, 0.0f };
+        for (int b = 0; b < kMaxBands; ++b)
+            if (on[b])
+            {
+                double& sd = smoothDelay[(size_t) b];
+                sd = dly[b] + glide * (sd - dly[b]);
+            }
         for (int c = 0; c < 2; ++c)
         {
             const float x = io.ch[c][i];
@@ -484,11 +504,11 @@ void SpectralBank::process (const StereoBlock& io, const float* p, const Process
                 {
                     // Tonal: each band is a resonator tuned to its frequency.
                     RingBuffer& res = resonators[(size_t) c][(size_t) b];
-                    in = x + fb * res.readHermite (dly[b] - 1.0);
+                    in = x + fb * res.readHermite (smoothDelay[(size_t) b] - 1.0);
                 }
                 else
                 {
-                    in = shared[(size_t) c].readHermite (dly[b]);
+                    in = shared[(size_t) c].readHermite (smoothDelay[(size_t) b]);
                 }
                 const double v3 = in - st.ic2;
                 const double v1 = a1[b] * st.ic1 + a2[b] * v3;

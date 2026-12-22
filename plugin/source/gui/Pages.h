@@ -25,8 +25,6 @@ struct EditorContext
 
     // GUI-only state shared by the pages.
     std::unique_ptr<juce::FileChooser> chooser;        // the open file dialog, if any
-    std::array<juce::String, kNumSlots> presetNames {}; // last effect preset loaded / saved per slot
-    std::array<int, kNumSlots> presetEffects {};        // effect index + 1 that name belongs to
     uint64_t guiVersion = 0;                            // bump to rebuild every page
 
     juce::AudioProcessorValueTreeState& params() const { return proc.getParameterTree(); }
@@ -40,6 +38,43 @@ struct EditorContext
 void showEffectMenu (EditorContext& ctx, int slot, juce::Component& target);
 void showEffectPresetMenu (EditorContext& ctx, int slot, juce::Component& target);
 juce::String noteName (NoteValue v);
+
+// Radio buttons: JUCE also "clicks" the button that goes off, which must do
+// nothing (it used to undo the choice for a moment and leave two tabs lit).
+template <typename Fn>
+void onSelected (juce::Button& b, Fn fn)
+{
+    b.onClick = [&b, fn] {
+        if (b.getToggleState())
+            fn();
+    };
+}
+
+// The file a "Save as" dialog means: adds ".json" without cutting off a name
+// that contains a dot ("Drop v2.1").
+juce::File jsonFile (const juce::File& chosen);
+// Saves, and tells the user when it did not work.
+bool saveOrWarn (const juce::var& v, const juce::File& file);
+
+// A fader with a right-click menu.
+class MenuSlider final : public juce::Slider
+{
+public:
+    std::function<void()> onRightClick;
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        menu = e.mods.isPopupMenu();
+        if (! menu)
+            juce::Slider::mouseDown (e);
+        else if (onRightClick)
+            onRightClick();
+    }
+    void mouseDrag (const juce::MouseEvent& e) override { if (! menu) juce::Slider::mouseDrag (e); }
+    void mouseUp (const juce::MouseEvent& e) override { if (! menu) juce::Slider::mouseUp (e); }
+
+private:
+    bool menu = false;
+};
 
 // Base class: structure changes call rebuild(), the GUI timer calls refresh().
 class Page : public juce::Component
@@ -77,6 +112,7 @@ public:
     explicit HeaderBar (EditorContext& c);
     void setActivePage (int page);
     void rebuild() override;
+    void refresh() override;
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -108,9 +144,11 @@ private:
     void showEffectMenu();
     void showPresetMenu();
     void showSyncMenu();
+    void updateRings();
 
     EditorContext& ctx;
     const int slot;
+    float ringBase = -1.0f;
     juce::TextButton effectButton, presetButton, syncButton, editButton { "Edit" };
     ParamKnob knob, mix;
     DragHandle macroHandle;
@@ -135,7 +173,7 @@ private:
     ParamKnob input, mix, output, agcAmount, limiterThreshold;
     juce::ToggleButton agc { "Auto gain" }, limiter { "Limiter" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> limiterAttachment;
-    juce::Slider morph;
+    MenuSlider morph;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> morphAttachment;
     juce::TextButton glide { "Glide" }, store { "Store" };
     std::array<juce::TextButton, kNumMorphSnapshots> snapshots;
@@ -362,14 +400,13 @@ private:
     int cardAt (juce::Point<int> p) const;
     void setBar (int k, juce::Point<int> p);
     void storeCurrent (int k);
-    void recallSnapshot (int k);
 
     std::array<juce::TextButton, kNumMorphSnapshots> recall, storeButtons, menuButtons;
     std::array<juce::Label, kNumMorphSnapshots> names;
     std::array<juce::Rectangle<int>, kNumMorphSnapshots> cards;
     juce::ComboBox jumpGrid;
     juce::TextButton glide { "Glide" }, jump { "Jump" };
-    juce::Slider morph;
+    MenuSlider morph;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> morphAttachment;
     juce::Rectangle<int> nowArea, rulerArea;
     int dragSnapshot = -1;
@@ -382,6 +419,7 @@ class SettingsPage final : public Page
 public:
     explicit SettingsPage (EditorContext& c, std::function<void (float)> onZoom);
     void rebuild() override;
+    void refresh() override;
     void paint (juce::Graphics&) override;
     void resized() override;
 
@@ -410,6 +448,8 @@ private:
     std::array<juce::Rectangle<int>, kNumPanels> panels;
     std::vector<RowInfo> rows;
     juce::Rectangle<int> midiList;
+    uint32_t shownMidi = 0;
+    int shownZoom = 0;
 };
 
 } // namespace mod8::gui

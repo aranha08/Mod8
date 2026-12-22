@@ -94,7 +94,7 @@ private:
         bool frozenParams = false; // outgoing lane keeps its last params
     };
 
-    void handleInbox() noexcept;
+    void handleInbox (const SlotSettings* s) noexcept;
     void retire (Effect* fx) noexcept;
     void startLane (Lane& lane, bool snapParams) noexcept;
     void updateParams (Lane& lane, float knob, const SlotSettings& s, int samples, bool snap) noexcept;
@@ -113,6 +113,7 @@ private:
     int current = 0;
     bool crossfading = false;
     LinearSmoother swapFade;   // 0 -> 1 = old -> new
+    bool activateLane = false; // the current effect still has to hear that it is on
 
     State state = State::Off;
     uint32_t activationCount = 0;
@@ -132,6 +133,7 @@ private:
 
     std::atomic<Effect*> mailbox { nullptr }; // nullptr = no request; emptyRequest() = empty the slot
     static Effect* emptyRequest() noexcept;
+    Effect* incoming = nullptr; // taken from the mailbox, waiting for its turn (audio thread)
     SpscQueue<Effect*, 32> retired;
 };
 

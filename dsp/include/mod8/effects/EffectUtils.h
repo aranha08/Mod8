@@ -160,4 +160,33 @@ inline double retriggerQuarters (int choice, const TransportInfo& t) noexcept
     }
 }
 
+// Reports when the song passes a grid line (retrigger). Follows the host
+// when it loops or jumps back: landing on a line counts as passing it.
+class GridWatch
+{
+public:
+    void reset() noexcept { started = false; }
+
+    bool crossed (double ppq, double grid) noexcept
+    {
+        const double cell = std::floor (ppq / grid + 1.0e-9);
+        bool hit = false;
+        if (started)
+        {
+            const bool jumpedBack = ppq < lastPpq - 0.02;
+            hit = cell > lastCell || (jumpedBack && ppq - cell * grid < 0.02);
+            if (cell < lastCell && ! jumpedBack)
+                return false; // tiny host rounding across a line, not a jump
+        }
+        started = true;
+        lastCell = cell;
+        lastPpq = ppq;
+        return hit;
+    }
+
+private:
+    bool started = false;
+    double lastCell = 0.0, lastPpq = 0.0;
+};
+
 } // namespace mod8::fx

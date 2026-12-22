@@ -142,6 +142,8 @@ private:
     std::array<RingBuffer, 2> shared;                            // Sync / Free
     std::array<std::array<RingBuffer, kMaxBands>, 2> resonators; // Tonal
     std::array<std::array<Band, kMaxBands>, 2> bands {};
+    std::array<double, kMaxBands> smoothDelay {}; // samples, < 0 = not set yet
+    int lastMode = -1;
     std::array<float, 2> lastOut {};
     double silenceWindow = 0.5;
 };

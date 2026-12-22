@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <span>
 
 namespace mod8
@@ -104,10 +105,17 @@ inline void Effect::valueText (size_t paramIndex, float norm, char* buf, size_t 
         std::snprintf (buf, bufSize, "%s", d.choiceNames[d.toIndex (norm)]);
     else if (d.unit[0] == '\0' && d.minValue == 0.0f && d.maxValue == 1.0f)
         std::snprintf (buf, bufSize, "%d%%", (int) std::lround (d.fromNormalised (norm) * 100.0f));
-    else if (d.unit[0] == '\0')
-        std::snprintf (buf, bufSize, "%.3g", (double) d.fromNormalised (norm));
     else
-        std::snprintf (buf, bufSize, "%.3g %s", (double) d.fromNormalised (norm), d.unit);
+    {
+        // Three digits, never "4.08e+03": "4.08 kHz", "1500 ms".
+        const double v = d.fromNormalised (norm);
+        const bool large = std::abs (v) >= 999.5;
+        const char* gap = d.unit[0] == '\0' ? "" : " ";
+        if (large && std::strcmp (d.unit, "Hz") == 0)
+            std::snprintf (buf, bufSize, "%.3g kHz", v * 0.001);
+        else
+            std::snprintf (buf, bufSize, large ? "%.0f%s%s" : "%.3g%s%s", v, gap, d.unit);
+    }
 }
 
 } // namespace mod8

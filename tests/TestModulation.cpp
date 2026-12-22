@@ -293,9 +293,9 @@ TEST_CASE ("Pitch dub delay: timing, ping-pong, input gate, pitch")
         std::vector<float> l (12000, 0.0f), r (12000, 0.0f);
         l[100] = 0.5f; // left only
         h.run (l, r);
-        CHECK_NEAR (l[4900], 0.5, 1e-4);
+        CHECK_NEAR (l[4900], 0.25, 1e-4); // ping-pong takes the mono sum
         CHECK (std::abs (r[4900]) < 1e-6f);
-        CHECK (std::abs (r[9700]) > 0.2f);  // second echo crossed to the right
+        CHECK (std::abs (r[9700]) > 0.1f);  // second echo crossed to the right
         CHECK (std::abs (l[9700]) < 1e-4f);
     }
     {

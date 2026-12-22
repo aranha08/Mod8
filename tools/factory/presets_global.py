@@ -176,8 +176,8 @@ def build(f):
 
     # ================================================================ Transitions
     c = "Transitions"
-    P(c, "Dub Echo Throw", "Throw the last 1/16 of each beat into a dub echo, thinned and spaced.",
-      {1: S("dub", gate="1/16 once", feedback=0.5, mix=0.4),
+    P(c, "Dub Echo Throw", "Throw the first 1/16 of each beat into a dub echo, thinned and spaced.",
+      {1: S("dub", gate="1/16 ---", feedback=0.5, mix=0.4),
        2: S("filter", type="HP 12", cutoff=20.0, macro={"cutoff": 0.6}),
        3: S("reverb", mode="Plate", mix=0.3)},
       [("Dry", {}), ("Throw", {1: 0.5}), ("Throw + Thin", {1: 0.7, 2: 0.4}), ("Out", {1: 0.9, 2: 0.6, 3: 0.6})])

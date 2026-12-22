@@ -4861,7 +4861,7 @@
    "params": {
     "tune": 1.0,
     "note": 57.0,
-    "feedback": 0.85
+    "feedback": 0.78
    },
    "macros": [
     {
@@ -7816,11 +7816,11 @@
    "sparse": true,
    "author": "AATM Factory",
    "effect": "mod8.delay.dub",
-   "name": "Last 16th Throw",
-   "description": "Catches one 1/16 per beat and echoes it.",
+   "name": "First 16th Throw",
+   "description": "Catches the first 1/16 of every beat and echoes it.",
    "params": {
-    "gate": 7.0,
-    "feedback": 0.7
+    "gate": 8.0,
+    "feedback": 0.55
    },
    "macros": [
     {

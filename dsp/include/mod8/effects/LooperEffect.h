@@ -40,7 +40,7 @@ private:
     SliceRepeater repeater;
     BufferSource source;
     bool activatePending = false;
-    double lastRetriggerCell = -1.0;
+    GridWatch retriggerGrid;
     float lastTrigger = 0.0f;
     float pitchAccumulator = 0.0f;
 };

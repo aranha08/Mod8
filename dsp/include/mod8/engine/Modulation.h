@@ -89,6 +89,7 @@ struct ModAssignment
     int param = 0;
     float depth = 0.0f; // -1..1, in normalised units of the target
     bool unipolar = false;
+    int effect = -1;    // plugin layer: the effect a SlotParam mapping was made for (not used here)
 };
 
 struct ModulationSettings
@@ -126,8 +127,9 @@ public:
 private:
     struct LfoState
     {
-        double phase = 0.0;      // 0..1 within the cycle
-        double cycles = 0.0;     // running phase in cycles
+        double phase = 0.0;      // 0..1 within the cycle, phase offset included
+        double cycles = 0.0;     // running phase in cycles, without the offset
+        double cell = 0.0;       // the cycle the random values belong to
         double run = 0.0;        // cycles since the last (re)trigger (one-shot)
         float randA = 0.0f, randB = 0.0f;
         float out = 0.0f;        // after smoothing

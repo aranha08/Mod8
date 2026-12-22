@@ -126,6 +126,8 @@ void FlangerEffect::process (const StereoBlock& io, const float* p, const Proces
     const double msToSamples = 0.001 * sampleRate;
     const double minDelay = sinc.getHalfTaps() + 2.0;
     const double ref = kReferenceMs * msToSamples;
+    const double edge = std::exp (-1.0 / (0.003 * sampleRate)); // softens the jump of the saw waves
+    const bool snap = first;
     if (first)
     {
         delaySmooth.reset (delayMs);
@@ -147,8 +149,9 @@ void FlangerEffect::process (const StereoBlock& io, const float* p, const Proces
                 swept = ref + depth * kTzSweepMs * msToSamples * v; // passes through the reference
             else
                 swept = (dMs + depth * kFlangerSweepMs * (0.5 + 0.5 * v)) * msToSamples;
-            swept = std::max (swept, minDelay);
-
+            double& sm = sweptSmooth[(size_t) c];
+            sm = snap && i == 0 ? swept : swept + edge * (sm - swept);
+            swept = std::max (sm, minDelay);
             // Read before writing: newest sample in the line is the previous one.
             const float y = line.readSinc (sinc, swept - 1.0);
             const float reference = throughZero ? line.readSinc (sinc, ref - 1.0) : x;
@@ -250,6 +253,7 @@ void ChorusEffect::prepare (const PrepareInfo& info)
 void ChorusEffect::reset() noexcept
 {
     line.clear();
+    delaySmooth.fill (-1.0);
     lfo.reset (13);
     lastWet = 0.0f;
 }
@@ -280,7 +284,7 @@ void ChorusEffect::process (const StereoBlock& io, const float* p, const Process
     const float norm = 1.0f / std::sqrt ((float) n);
     const double msToSamples = 0.001 * sampleRate;
     const double minDelay = sinc.getHalfTaps() + 2.0;
-
+    const double edge = std::exp (-1.0 / (0.003 * sampleRate)); // softens the jump of the saw waves
     for (int i = 0; i < io.numSamples; ++i)
     {
         const double cycles = lfo.phaseAt (i);
@@ -288,7 +292,10 @@ void ChorusEffect::process (const StereoBlock& io, const float* p, const Process
         for (int k = 0; k < n; ++k)
         {
             const float v = lfo.value (wave, cycles * rateMul[k], phaseOff[k]);
-            const double dly = std::max (minDelay, (delayMs * delayMul[k] + depth * kChorusDepthMs * v) * msToSamples);
+            const double wanted = (delayMs * delayMul[k] + depth * kChorusDepthMs * v) * msToSamples;
+            double& sm = delaySmooth[(size_t) k];
+            sm = sm < 0.0 ? wanted : wanted + edge * (sm - wanted);
+            const double dly = std::max (minDelay, sm);
             const float y = line.readSinc (sinc, dly - 1.0);
             sumL += y * gl[k];
             sumR += y * gr[k];

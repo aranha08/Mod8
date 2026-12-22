@@ -62,7 +62,7 @@ void LooperEffect::reset() noexcept
     repeater.reset();
     source.reset();
     activatePending = false;
-    lastRetriggerCell = -1.0;
+    retriggerGrid.reset();
     lastTrigger = 0.0f;
     pitchAccumulator = 0.0f;
 }
@@ -84,7 +84,7 @@ void LooperEffect::process (const StereoBlock& io, const float* p, const Process
     if (activatePending)
     {
         activatePending = false;
-        lastRetriggerCell = -1.0;
+        retriggerGrid.reset();
         lastTrigger = p[Trigger];
         capture (ctx, 0);
     }
@@ -106,13 +106,8 @@ void LooperEffect::process (const StereoBlock& io, const float* p, const Process
 
     for (int i = 0; i < io.numSamples; ++i)
     {
-        if (grid > 0.0 && ctx.transport.isPlaying)
-        {
-            const double cell = std::floor (ctx.transport.ppqAt (i) / grid + 1.0e-9);
-            if (lastRetriggerCell >= 0.0 && cell > lastRetriggerCell)
-                capture (ctx, i);
-            lastRetriggerCell = cell;
-        }
+        if (grid > 0.0 && ctx.transport.isPlaying && retriggerGrid.crossed (ctx.transport.ppqAt (i), grid))
+            capture (ctx, i);
 
         if (repeater.needsRepeat())
         {

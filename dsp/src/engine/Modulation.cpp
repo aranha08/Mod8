@@ -99,7 +99,11 @@ void ModulationEngine::advanceLfo (int k, const LfoSettings& s, const TransportI
         periodSamples = sampleRate / std::clamp ((double) s.hz, 0.01, 40.0);
     }
     const double inc = n / periodSamples * rateScale;
-    const double oldCycles = st.cycles;
+    if (! s.oneShot)
+    {
+        st.holding = false; // one-shot switched off: run on
+        st.run = 0.0;
+    }
 
     const bool songLocked = s.trigger == LfoTrigger::Song && s.sync && t.isPlaying && std::abs (rateScale - 1.0) < 1e-6;
     if (songLocked)
@@ -108,7 +112,7 @@ void ModulationEngine::advanceLfo (int k, const LfoSettings& s, const TransportI
         // host jumps or loops).
         const auto& r = kLfoSyncRates[(size_t) std::clamp (s.syncIndex, 0, (int) kLfoSyncRates.size() - 1)];
         const double q = r.bars ? r.quarters * t.quarterNotesPerBar() : r.quarters;
-        st.cycles = t.ppqAtBlockStart / q + s.phase;
+        st.cycles = t.ppqAtBlockStart / q;
         st.holding = false;
     }
     else if (! st.holding)
@@ -117,9 +121,12 @@ void ModulationEngine::advanceLfo (int k, const LfoSettings& s, const TransportI
         st.run += inc;
     }
 
-    // Random waves: new value on every cycle boundary.
-    if (std::floor (st.cycles) != std::floor (oldCycles))
+    // Random waves: new value on every boundary of the cycle that is heard
+    // (phase offset included, or Smooth Random would jump).
+    const double cell = std::floor (st.cycles + s.phase);
+    if (cell != st.cell)
     {
+        st.cell = cell;
         st.randA = st.randB;
         st.randB = nextRandom();
         if (s.wave == LfoWave::SampleHold)
@@ -132,7 +139,7 @@ void ModulationEngine::advanceLfo (int k, const LfoSettings& s, const TransportI
         st.run = 1.0 - 1e-9;
         st.holding = true;
     }
-    st.phase = st.cycles - std::floor (st.cycles);
+    st.phase = st.cycles + s.phase - std::floor (st.cycles + s.phase);
 }
 
 void ModulationEngine::tick (const ModulationSettings& s, const TransportInfo& t, const StereoBlock& input,
@@ -150,7 +157,8 @@ void ModulationEngine::tick (const ModulationSettings& s, const TransportInfo& t
             if (a != st.seenActivations)
             {
                 st.seenActivations = a;
-                st.cycles = ls.phase;
+                st.cycles = 0.0;
+                st.cell = std::floor ((double) ls.phase);
                 st.run = 0.0;
                 st.holding = false;
                 st.randA = nextRandom();
@@ -165,9 +173,7 @@ void ModulationEngine::tick (const ModulationSettings& s, const TransportInfo& t
         const double rateScale = std::pow (2.0, 4.0 * std::clamp (lfoRateMod[(size_t) k], -1.0f, 1.0f));
         advanceLfo (k, ls, t, rateScale);
 
-        // Song and Retrigger already include the phase offset in `cycles`.
-        const double evalPhase = ls.trigger == LfoTrigger::Free ? st.phase + ls.phase : st.phase;
-        float v = shape (ls, evalPhase, st.randA, st.randB);
+        float v = shape (ls, st.phase, st.randA, st.randB);
         if (ls.smooth > 0.0f)
         {
             const double tau = ls.smooth * 0.1 * sampleRate;
@@ -191,7 +197,9 @@ void ModulationEngine::tick (const ModulationSettings& s, const TransportInfo& t
         const double rel = std::exp (-1.0 / (std::max (1.0f, e.releaseMs) * 0.001 * sampleRate));
         for (int i = 0; i < input.numSamples; ++i)
         {
-            const double x = std::max (std::abs ((double) input.ch[0][i]), std::abs ((double) input.ch[1][i]));
+            double x = std::max (std::abs ((double) input.ch[0][i]), std::abs ((double) input.ch[1][i]));
+            if (! (x < 1.0e6)) // NaN / infinity (the sidechain comes straight from the host)
+                x = 0.0;
             const double c = x > envelope ? att : rel;
             envelope = x + c * (envelope - x);
         }

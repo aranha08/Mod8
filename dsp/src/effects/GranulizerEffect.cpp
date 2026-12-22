@@ -90,12 +90,19 @@ void GranulizerEffect::process (const StereoBlock& io, const float* p, const Pro
     const bool positionMode = kParams[Mode].toIndex (p[Mode]) == 1;
     const double amount = kParams[Amount].fromNormalised (p[Amount]);
     const double size = kParams[GrainSize].fromNormalised (p[GrainSize]) * 0.001 * sampleRate;
-    const double distance = kParams[Distance].fromNormalised (p[Distance]) * 0.001 * sampleRate;
+    // At most kMaxGrains overlap: denser settings are spaced so that every
+    // grain can finish (they used to be cut off, which lost most of the level).
+    const double distance = std::max (kParams[Distance].fromNormalised (p[Distance]) * 0.001 * sampleRate,
+                                      std::max (16.0, size) / (kMaxGrains - 1));
     const int direction = kParams[Direction].toIndex (p[Direction]);
     const double pitch = kParams[Pitch].fromNormalised (p[Pitch]);
     const double spray = kParams[Spray].fromNormalised (p[Spray]);
     const int shape = kParams[Window].toIndex (p[Window]);
-    const double barSamples = ctx.transport.quarterNotesPerBar() * ctx.transport.samplesPerQuarter();
+    // Position scrubs over the shared buffer (Settings: 1, 2, 4 or 8 bars);
+    // the effect's own Chain buffer holds one bar.
+    const bool chain = kParams[Source].toIndex (p[Source]) == 1;
+    const double reach = chain ? ctx.transport.quarterNotesPerBar() * ctx.transport.samplesPerQuarter()
+                               : (double) h.lengthSamples (ctx.transport);
     const double margin = h.interpolator().getHalfTaps() + 2.0;
 
     // Overlapping windows add up: normalise so the level stays constant.
@@ -113,14 +120,15 @@ void GranulizerEffect::process (const StereoBlock& io, const float* p, const Pro
     for (int i = 0; i < io.numSamples; ++i)
     {
         const double now = (double) (ctx.blockStartIndex + i);
-        const double head = positionMode ? now - amount * barSamples : playhead;
+        const double head = positionMode ? now - amount * reach : playhead;
 
-        // ---- spawn
-        if (untilNextGrain <= 0.0)
+        // ---- spawn (waits if the oldest grain is still sounding, e.g.
+        // right after the size was turned down)
+        if (untilNextGrain <= 0.0 && ! grains[(size_t) nextGrain].active)
         {
-            untilNextGrain += distance;
+            untilNextGrain = std::max (untilNextGrain, -1.0) + distance;
             Grain& g = grains[(size_t) nextGrain];
-            nextGrain = (nextGrain + 1) % kMaxGrains; // oldest grain is replaced when all are busy
+            nextGrain = (nextGrain + 1) % kMaxGrains;
 
             bool backward = direction == 1;
             if (direction == 2)
@@ -173,9 +181,11 @@ void GranulizerEffect::process (const StereoBlock& io, const float* p, const Pro
         io.ch[0][i] = l;
         io.ch[1][i] = r;
 
-        // Stretch: the play head crawls at (1 - amount) of normal speed.
+        // Stretch: the play head crawls at (1 - amount) of normal speed. A
+        // freeze held for minutes stays inside what the buffer still holds.
         if (! positionMode)
-            playhead += 1.0 - amount;
+            playhead = std::max (playhead + 1.0 - amount,
+                                 std::min (now, (double) h.oldestValidIndex() + size + margin + 1.0));
         else
             playhead = now; // keeps Stretch continuous if the mode is switched
     }

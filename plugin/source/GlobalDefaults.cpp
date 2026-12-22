@@ -36,11 +36,27 @@ juce::File GlobalDefaults::file()
 
 juce::var GlobalDefaults::read()
 {
+    // The GUI asks often (favourites, menus): parse only when the file changed.
+    // Callers get their own copy.
+    static juce::CriticalSection lock;
+    static juce::String cachedPath;
+    static juce::int64 cachedTime = 0, cachedSize = -1;
+    static juce::var cached;
+
     const auto f = file();
-    if (! f.existsAsFile())
-        return {};
-    auto v = juce::JSON::parse (f);
-    return v.isObject() ? v : juce::var();
+    const juce::ScopedLock sl (lock);
+    const auto time = f.getLastModificationTime().toMilliseconds(), size = f.existsAsFile() ? f.getSize() : (juce::int64) -1;
+    // (A file changed within the last two seconds may change again unnoticed.)
+    if (f.getFullPathName() != cachedPath || time != cachedTime || size != cachedSize
+        || juce::Time::currentTimeMillis() - time < 2000)
+    {
+        const auto v = size >= 0 ? juce::JSON::parse (f) : juce::var();
+        cached = v.isObject() ? v : juce::var();
+        cachedPath = f.getFullPathName();
+        cachedTime = time;
+        cachedSize = size;
+    }
+    return cached.clone();
 }
 
 void GlobalDefaults::write (const juce::var& v)

@@ -401,7 +401,7 @@ MorphPage::MorphPage (EditorContext& c) : Page (c)
         auto& r = recall[(size_t) k];
         r.setButtonText ("Recall");
         r.setTooltip ("Move the Morph fader to this snapshot");
-        r.onClick = [this, k] { recallSnapshot (k); };
+        r.onClick = [this, k] { ctx.proc.recallSnapshot (k); };
         auto& s = storeButtons[(size_t) k];
         s.setButtonText ("Store");
         s.setTooltip ("Store the current 8 knob positions here");
@@ -433,8 +433,8 @@ MorphPage::MorphPage (EditorContext& c) : Page (c)
     }
     glide.setTooltip ("Knobs glide between neighbouring snapshots");
     jump.setTooltip ("Knobs jump to the nearest snapshot");
-    glide.onClick = [this] { ctx.proc.modifyState ("Morph glide", [] (PluginState& s) { s.morph.glide = true; }); };
-    jump.onClick = [this] { ctx.proc.modifyState ("Morph jump", [] (PluginState& s) { s.morph.glide = false; }); };
+    onSelected (glide, [this] { ctx.proc.modifyState ("Morph glide", [] (PluginState& s) { s.morph.glide = true; }); });
+    onSelected (jump, [this] { ctx.proc.modifyState ("Morph jump", [] (PluginState& s) { s.morph.glide = false; }); });
 
     for (int i = 0; i < NoteValue::kNumChoices; ++i)
         jumpGrid.addItem (i == 0 ? String ("Jump immediately") : "Jump on " + noteName (NoteValue::fromIndex (i)), i + 1);
@@ -449,6 +449,7 @@ MorphPage::MorphPage (EditorContext& c) : Page (c)
     morph.setSliderStyle (Slider::LinearHorizontal);
     morph.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
     morphAttachment = std::make_unique<AudioProcessorValueTreeState::SliderAttachment> (ctx.params(), "morph", morph);
+    morph.onRightClick = [this] { ctx.paramMenu (ctx.layout().indexOf ("morph")); };
     addAndMakeVisible (morph);
     rebuild();
 }
@@ -480,17 +481,6 @@ void MorphPage::refresh()
         shownJump = j;
         repaint();
     }
-}
-
-void MorphPage::recallSnapshot (int k)
-{
-    const float v = Morph::faderFor (k, ctx.proc.getState().morph);
-    if (v < 0.0f)
-        return;
-    auto* p = ctx.proc.hostParameter (ctx.layout().indexOf ("morph"));
-    p->beginChangeGesture();
-    p->setValueNotifyingHost (v);
-    p->endChangeGesture();
 }
 
 void MorphPage::storeCurrent (int k)
@@ -828,8 +818,8 @@ SettingsPage::SettingsPage (EditorContext& c, std::function<void (float)> onZoom
         b->setClickingTogglesState (true);
         addAndMakeVisible (*b);
     }
-    live.onClick = [this] { ctx.proc.modifyState ("Live mode", [] (PluginState& s) { s.settings.quality = QualityMode::Live; }); };
-    quality.onClick = [this] { ctx.proc.modifyState ("Quality mode", [] (PluginState& s) { s.settings.quality = QualityMode::Quality; }); };
+    onSelected (live, [this] { ctx.proc.modifyState ("Live mode", [] (PluginState& s) { s.settings.quality = QualityMode::Live; }); });
+    onSelected (quality, [this] { ctx.proc.modifyState ("Quality mode", [] (PluginState& s) { s.settings.quality = QualityMode::Quality; }); });
 
     auto toggle = [this] (ToggleButton& t, std::function<void (PluginState&, bool)> set) {
         t.onClick = [this, &t, set] {
@@ -870,7 +860,10 @@ SettingsPage::SettingsPage (EditorContext& c, std::function<void (float)> onZoom
     };
     for (int z : { 75, 100, 125, 150, 200 })
         zoom.addItem (String (z) + "%", z);
-    zoom.onChange = [this] { setZoom ((float) zoom.getSelectedId() / 100.0f); };
+    zoom.onChange = [this] {
+        if (zoom.getSelectedId() > 0)
+            setZoom ((float) zoom.getSelectedId() / 100.0f);
+    };
 
     limiterRelease.setSliderStyle (Slider::LinearHorizontal);
     limiterRelease.setTextBoxStyle (Slider::TextBoxRight, false, 64, 22);
@@ -941,10 +934,32 @@ void SettingsPage::rebuild()
     bufferBars.setSelectedId (st.bufferBars, dontSendNotification);
     keyRoot.setSelectedId (st.keyRoot + 1, dontSendNotification);
     keyScale.setSelectedId (st.keyScale + 1, dontSendNotification);
-    zoom.setSelectedId (roundToInt (st.zoom * 100.0f), dontSendNotification);
+    shownZoom = 0;
+    refresh();
     if (! limiterRelease.isMouseButtonDown())
         limiterRelease.setValue (st.limiterReleaseMs, dontSendNotification);
     repaint();
+}
+
+void SettingsPage::refresh()
+{
+    // MIDI Learn and dragging the window's corner do not rebuild the page.
+    uint32_t midi = 0;
+    for (int cc = 0; cc < 128; ++cc)
+        midi = midi * 31u + (uint32_t) (ctx.proc.getMidiMapping (cc) + 1);
+    if (midi != shownMidi)
+    {
+        shownMidi = midi;
+        repaint();
+    }
+    const int percent = roundToInt (ctx.proc.getState().settings.zoom * 100.0f);
+    if (percent != shownZoom)
+    {
+        shownZoom = percent;
+        zoom.setSelectedId (percent, dontSendNotification);
+        if (zoom.getSelectedId() == 0)
+            zoom.setText (String (percent) + "%", dontSendNotification);
+    }
 }
 
 Rectangle<int> SettingsPage::rowLine (Panel p, int row) const

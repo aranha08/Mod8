@@ -20441,9 +20441,9 @@
    "author": "AATM Factory",
    "category": "Transitions",
    "name": "Dub Echo Throw",
-   "description": "Throw the last 1/16 of each beat into a dub echo, thinned and spaced.",
+   "description": "Throw the first 1/16 of each beat into a dub echo, thinned and spaced.",
    "params": {
-    "s1_delay-dub_gate": 7.0,
+    "s1_delay-dub_gate": 8.0,
     "s1_delay-dub_feedback": 0.5,
     "s1_mix": 0.4,
     "s2_filter_type": 2.0,

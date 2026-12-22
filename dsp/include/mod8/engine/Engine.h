@@ -97,6 +97,15 @@ public:
     // the knobs are on (-1 in Glide mode or with nothing stored).
     float getGuiMorph() const noexcept { return guiMorph.load (std::memory_order_relaxed); }
     int getGuiMorphJump() const noexcept { return guiMorphJump.load (std::memory_order_relaxed); }
+
+    // Which knobs the Morph controls (bit k = knob k), for saving; and to
+    // restore them after the parameters were set (any thread).
+    uint32_t getMorphOwnedMask() const noexcept
+    {
+        const int request = morphOwnerRequest.load();
+        return request >= 0 ? (uint32_t) request : morphOwned.load();
+    }
+    void requestMorphOwnedMask (uint32_t mask) noexcept { morphOwnerRequest.store ((int) (mask & 0xffu)); }
     // Peak levels since the last call (linear), then reset.
     float takeInputPeak() noexcept { return inputPeak.exchange (0.0f, std::memory_order_relaxed); }
     float takeOutputPeak() noexcept { return outputPeak.exchange (0.0f, std::memory_order_relaxed); }
@@ -126,6 +135,8 @@ private:
     std::atomic<float> guiMorph { 0.0f };
     std::atomic<int> guiMorphJump { -1 };
     int morphJump = -1; // Jump mode: snapshot the knobs are on
+    std::atomic<uint32_t> morphOwned { 0 };
+    std::atomic<int> morphOwnerRequest { -1 }; // -1 = none
     LinearSmoother inputGainSmoother;
 
     StereoBuffer dryBuffer, groupIn, groupAccum, slotScratch;
@@ -136,6 +147,7 @@ private:
     LinearSmoother mixSmoother, gainSmoother;
 
     bool wasPlaying = false;
+    bool firstBlock = true; // after prepare: gains start at their values, no fade-in
 
     RoutingSettings appliedRouting;  // what the chain runs now
     bool routingApplied = false;     // false until the first block after prepare

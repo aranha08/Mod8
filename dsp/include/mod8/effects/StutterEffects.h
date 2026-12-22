@@ -51,7 +51,7 @@ private:
 
     bool activatePending = false;
     bool restartRequested = false;
-    double lastRetriggerCell = -1.0;
+    GridWatch retriggerGrid;
 };
 
 // Stutter R: one rate knob stepping through tempo-synced values
@@ -109,7 +109,8 @@ private:
 
     double captureIndex = 0.0;   // absolute history index at capture
     double captureQuarter = 0.0; // ppq at capture
-    double lastStepCell = -1.0;
+    static constexpr double kNoCell = -1.0e300; // (cells are negative in a host's count-in)
+    double lastStepCell = kNoCell;
     int k = 0;                   // position in the current rate list
     int patternIndex = 0;
     double freeLength = 0.0;     // Free mode: held continuous length

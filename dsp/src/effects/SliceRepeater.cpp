@@ -13,6 +13,8 @@ void SliceRepeater::prepare (double sr, double maxSliceSeconds)
     sampleRate = sr;
     declick = std::max (8, (int) std::lround (sr * 0.001));
     slice.allocate ((int64_t) std::ceil (maxSliceSeconds * sr) + 64);
+    for (auto& t : tail)
+        t.assign ((size_t) declick, 0.0f);
     reset();
 }
 
@@ -21,20 +23,39 @@ void SliceRepeater::reset() noexcept
     slice.release();
     voices[0] = {};
     voices[1] = {};
+    tailPos = declick;
+    nextLiveFrom = 1.0f;
     count = 0;
     running = false;
 }
 
 void SliceRepeater::start (const HistoryBuffer& history, int64_t startIndex) noexcept
 {
-    // If something is playing, let it fade out instead of cutting it.
-    if (voices[0].active)
+    // If something is playing, let it fade out instead of cutting it. The
+    // slice is about to be overwritten, so its last millisecond is rendered
+    // now. (A live repeat is the input itself, and so is the new one: that
+    // one just carries on from the level it had.)
+    nextLiveFrom = 1.0f;
+    if (running)
     {
-        voices[1] = voices[0];
-        voices[1].fadeOut = declick;
-        voices[1].live = false;
+        const bool wasLive = voices[0].active && voices[0].live;
+        nextLiveFrom = wasLive ? envelope (voices[0]) * voices[0].rep.gain : 0.0f;
+        if (voices[0].active)
+            voices[0].fadeOut = declick;
+        for (int j = 0; j < declick; ++j)
+        {
+            float l = tailPos + j < declick ? tail[0][(size_t) (tailPos + j)] : 0.0f;
+            float r = tailPos + j < declick ? tail[1][(size_t) (tailPos + j)] : 0.0f;
+            if (voices[1].active)
+                render (history.interpolator(), voices[1], l, r);
+            if (voices[0].active && ! wasLive)
+                render (history.interpolator(), voices[0], l, r);
+            tail[0][(size_t) j] = l;
+            tail[1][(size_t) j] = r;
+        }
+        tailPos = 0;
     }
-    voices[0].active = false;
+    voices[0].active = voices[1].active = false;
     slice.capture (history, startIndex, (int64_t) 1 << 62);
     count = 0;
     running = true;
@@ -43,6 +64,9 @@ void SliceRepeater::start (const HistoryBuffer& history, int64_t startIndex) noe
 void SliceRepeater::beginRepeat (const Repeat& r) noexcept
 {
     Voice& cur = voices[0];
+    // Repeats start on whole samples: take the fraction this one starts late
+    // off its length, so a long roll never drifts away from the beat.
+    const double late = cur.active && cur.phase >= cur.rep.length ? std::min (1.0, cur.phase - cur.rep.length) : 0.0;
     if (cur.active && cur.phase < cur.rep.length && envelope (cur) > 0.0f)
     {
         voices[1] = cur;
@@ -52,7 +76,7 @@ void SliceRepeater::beginRepeat (const Repeat& r) noexcept
     cur = {};
     cur.active = true;
     cur.rep = r;
-    cur.rep.length = std::max (r.length, 2.0 * declick);
+    cur.rep.length = std::max (r.length - late, 2.0 * declick);
     cur.live = count == 0;
     if (cur.live)
     {
@@ -60,6 +84,7 @@ void SliceRepeater::beginRepeat (const Repeat& r) noexcept
         // can only play forward at normal speed.
         cur.rep.speed = 1.0;
         cur.rep.reverse = false;
+        cur.liveFrom = nextLiveFrom;
     }
     panGains (r.pan, cur.gl, cur.gr);
     ++count;
@@ -71,7 +96,7 @@ float SliceRepeater::envelope (const Voice& v) const noexcept
     const double t = v.phase;
     const double a = std::min ((double) declick, len * 0.25);
 
-    double env = v.live ? 1.0 : std::min (1.0, (t + 1.0) / a);
+    double env = v.live ? std::min (1.0, v.liveFrom + (1.0 - v.liveFrom) * (t + 1.0) / a) : std::min (1.0, (t + 1.0) / a);
 
     if (v.rep.gateWidth >= 0.999f)
     {
@@ -145,6 +170,12 @@ void SliceRepeater::tick (const SincInterpolator& sinc, float& outL, float& outR
     outL = outR = 0.0f;
     if (! running)
         return;
+    if (tailPos < declick)
+    {
+        outL = tail[0][(size_t) tailPos];
+        outR = tail[1][(size_t) tailPos];
+        ++tailPos;
+    }
     if (voices[1].active)
         render (sinc, voices[1], outL, outR);
     if (voices[0].active)

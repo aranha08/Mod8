@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace mod8
 {
@@ -15,15 +16,24 @@ constexpr double kSwapFadeSeconds = 0.020;
 constexpr double kParamRampSeconds = 0.020;
 constexpr double kRingOutSilenceSeconds = 0.050;
 constexpr float kSilenceThreshold = 1.0e-5f; // -100 dBFS
+
+// Do these settings hold the values of this effect?
+bool describes (const SlotSettings& s, const Effect* fx) noexcept
+{
+    if (s.effectId == nullptr || fx == nullptr)
+        return true;
+    const char* id = fx->typeId();
+    return id == s.effectId || std::strcmp (id, s.effectId) == 0;
+}
 } // namespace
 
 Slot::~Slot()
 {
     for (auto& lane : lanes)
         delete lane.fx;
-    Effect* request = mailbox.exchange (nullptr);
-    if (request != emptyRequest())
-        delete request;
+    for (Effect* request : { mailbox.exchange (nullptr), incoming })
+        if (request != emptyRequest())
+            delete request;
     Effect* fx = nullptr;
     while (retired.pop (fx))
         delete fx;
@@ -55,9 +65,16 @@ PrepareInfo Slot::makePrepareInfo() const noexcept
 
 void Slot::prepare (double sr, QualityMode mode, int latencyBudget)
 {
+    // A second lane only exists during a swap; drop it.
+    delete lanes[1 - current].fx;
+    lanes[1 - current].fx = nullptr;
+    crossfading = false;
+    activateLane = false;
+    state = State::Off;
+
     // Effects handed over before audio started (still in the inbox) must be
     // taken in now so they get re-prepared at the real sample rate below.
-    handleInbox();
+    handleInbox (nullptr);
     sampleRate = sr;
     quality = mode;
     latency = mode == QualityMode::Quality ? std::max (0, latencyBudget) : 0;
@@ -78,14 +95,6 @@ void Slot::prepare (double sr, QualityMode mode, int latencyBudget)
             lane.fx->prepare (makePrepareInfo());
     }
 
-    // A second lane only exists during a swap; drop it.
-    if (lanes[1 - current].fx != nullptr)
-    {
-        delete lanes[1 - current].fx;
-        lanes[1 - current].fx = nullptr;
-    }
-    crossfading = false;
-
     dryGain.prepare (sr, kActivationFadeSeconds);
     wetGain.prepare (sr, kActivationFadeSeconds);
     inputGain.prepare (sr, kActivationFadeSeconds);
@@ -94,7 +103,6 @@ void Slot::prepare (double sr, QualityMode mode, int latencyBudget)
     wetGain.setCurrentAndTarget (0.0f);
     inputGain.setCurrentAndTarget (1.0f);
 
-    state = State::Off;
     pendingSamples = -1;
     if (lanes[current].fx != nullptr)
         startLane (lanes[current], true);
@@ -131,12 +139,25 @@ void Slot::startLane (Lane& lane, bool) noexcept
         sm.setCurrentAndTarget (-1.0f);
 }
 
-void Slot::handleInbox() noexcept
+void Slot::handleInbox (const SlotSettings* s) noexcept
 {
-    Effect* request = mailbox.exchange (nullptr, std::memory_order_acq_rel);
-    if (request == nullptr)
+    if (Effect* newest = mailbox.exchange (nullptr, std::memory_order_acq_rel); newest != nullptr)
+    {
+        if (incoming != emptyRequest())
+            retire (incoming);
+        incoming = newest;
+    }
+    if (incoming == nullptr)
         return;
-    Effect* fx = request == emptyRequest() ? nullptr : request;
+    // One swap at a time: a request that arrives during the 20 ms crossfade
+    // waits for its end (the newest one wins), so quick changes never click.
+    if (crossfading && state != State::Off)
+        return;
+    Effect* fx = incoming == emptyRequest() ? nullptr : incoming;
+    // Never start an effect with the previous effect's parameter values.
+    if (s != nullptr && ! describes (*s, fx))
+        return;
+    incoming = nullptr;
     {
         Lane& cur = lanes[current];
         const bool isSounding = state != State::Off && cur.fx != nullptr;
@@ -159,12 +180,9 @@ void Slot::handleInbox() noexcept
             return;
         }
 
-        // Audible: crossfade old -> new.
-        if (crossfading)
-        {
-            retire (lanes[1 - current].fx);
-            lanes[1 - current].fx = nullptr;
-        }
+        // Audible: crossfade old -> new. The slot is already on, so the new
+        // effect is told so in process() (loop effects capture then).
+        activateLane = true;
         lanes[current].frozenParams = true;
         current = 1 - current;
         Lane& next = lanes[current];
@@ -194,7 +212,7 @@ bool Slot::wantsOn (float knob, const SlotSettings& s, bool forceOff) const noex
 
 void Slot::updateParams (Lane& lane, float knob, const SlotSettings& s, int samples, bool) noexcept
 {
-    if (lane.fx == nullptr || lane.frozenParams)
+    if (lane.fx == nullptr || lane.frozenParams || ! describes (s, lane.fx))
         return;
 
     const auto descs = lane.fx->params();
@@ -236,6 +254,7 @@ void Slot::activate (const ProcessContext& ctx, const SlotSettings& s, float kno
     dryGain.setTarget (1.0f - s.mix);
     wetGain.setTarget (s.mix);
     lane.fx->onActivate (ctx);
+    activateLane = false;
     state = State::Active;
     ++activationCount;
 }
@@ -245,10 +264,18 @@ void Slot::deactivate (const SlotSettings& s, bool forceRingOut) noexcept
     Effect* fx = lanes[current].fx;
     if (fx == nullptr)
     {
-        finishOff();
+        // The slot was emptied: fade the old effect out if it is still
+        // sounding, then go off.
+        if (! crossfading)
+        {
+            finishOff();
+            return;
+        }
+        state = State::FadingOut;
+        dryGain.setTarget (1.0f);
+        wetGain.setTarget (0.0f);
         return;
     }
-
     fx->onDeactivate();
 
     const bool ringOut = (s.tailMode == TailMode::RingOut || forceRingOut) && fx->tailSeconds() > 0.0;
@@ -273,6 +300,7 @@ void Slot::deactivate (const SlotSettings& s, bool forceRingOut) noexcept
 void Slot::finishOff() noexcept
 {
     state = State::Off;
+    activateLane = false;
     if (crossfading)
     {
         retire (lanes[1 - current].fx);
@@ -292,7 +320,7 @@ void Slot::process (const StereoBlock& io, float knob, const SlotSettings& s,
                     const float* modOffsets) noexcept
 {
     mod = modOffsets;
-    handleInbox();
+    handleInbox (&s);
     audible.store (state != State::Off, std::memory_order_relaxed);
 
     int pos = 0;
@@ -315,6 +343,15 @@ void Slot::process (const StereoBlock& io, float knob, const SlotSettings& s,
         if (pendingSamples >= 0 && pendingOn != want)
             pendingSamples = -1; // request withdrawn before the grid line
 
+        // While waiting, follow the host: the user may jump, change the tempo
+        // or stop. (Very close to the line the count-down is exact.)
+        if (pendingSamples > 2)
+        {
+            const int64_t now = KeySync::samplesToNextGrid (transport, s.keySync, pos);
+            if (std::abs (now - pendingSamples) > 2)
+                pendingSamples = now;
+        }
+
         if (want != isOn && pendingSamples < 0)
         {
             const NoteValue division = forceOff ? NoteValue {} : s.keySync;
@@ -334,6 +371,12 @@ void Slot::process (const StereoBlock& io, float knob, const SlotSettings& s,
         else if (pendingSamples > 0)
         {
             chunk = (int) std::min<int64_t> (chunk, pendingSamples);
+        }
+
+        if (activateLane && state == State::Active && lanes[current].fx != nullptr)
+        {
+            activateLane = false;
+            lanes[current].fx->onActivate (ctx);
         }
 
         // Follow mix changes while running.
@@ -400,7 +443,7 @@ void Slot::processChunk (const StereoBlock& io, float knob, const SlotSettings& 
     if (crossfading)
         wetOld = runLane (lanes[1 - current]);
 
-    float peak = 0.0f;
+    float peak = 0.0f, check = 0.0f;
     for (int i = 0; i < n; ++i)
     {
         const float x = crossfading ? swapFade.next() : 1.0f;
@@ -412,8 +455,22 @@ void Slot::processChunk (const StereoBlock& io, float knob, const SlotSettings& 
             if (crossfading)
                 wet = wetOld.ch[c][i] + x * (wet - wetOld.ch[c][i]);
             peak = std::max (peak, std::abs (wet));
+            check += wet * 0.0f; // stays 0 unless something is NaN or infinite
             io.ch[c][i] = dry.ch[c][i] * gd + wet * gw;
         }
+    }
+
+    if (! (check == 0.0f))
+    {
+        // An effect blew up: play the dry signal and restart it clean.
+        io.copyFrom (dry);
+        for (auto& lane : lanes)
+            if (lane.fx != nullptr)
+            {
+                lane.fx->reset();
+                lane.pad.reset();
+            }
+        activateLane = state == State::Active;
     }
 
     // Solo elsewhere: fade towards the aligned input.

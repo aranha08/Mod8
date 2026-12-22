@@ -13,8 +13,10 @@ namespace mod8::fx
 // captured slice. Each repeat has its own length, speed (pitch), direction,
 // pan, gate and gain, chosen by the owning effect when needsRepeat() says so.
 //
-// Restarting a repeat early (rate change on a grid step, retrigger) never
-// clicks: the old voice fades out over ~1 ms while the new one fades in.
+// Restarting a repeat early (rate change on a grid step) never clicks: the
+// old voice fades out over ~1 ms while the new one fades in. A new capture
+// (retrigger) overwrites the slice, so there the last millisecond of the old
+// repeat is rendered first and faded out from its own small buffer.
 class SliceRepeater
 {
 public:
@@ -56,6 +58,7 @@ private:
         bool live = false;     // first repeat: plays the input as it arrives
         float gl = 1.0f, gr = 1.0f;
         int fadeOut = -1;      // >= 0 while releasing
+        float liveFrom = 1.0f; // live repeat: level it fades in from (1 = no fade)
     };
 
     float envelope (const Voice& v) const noexcept;
@@ -65,6 +68,9 @@ private:
     int declick = 48;
     CapturedSlice slice;
     Voice voices[2]; // [0] current, [1] releasing
+    std::vector<float> tail[2]; // old repeat fading out after a new capture
+    int tailPos = 0;
+    float nextLiveFrom = 1.0f;
     int count = 0;
     bool running = false;
 };

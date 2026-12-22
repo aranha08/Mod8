@@ -26,7 +26,7 @@ void StutterBase::reset() noexcept
     source.reset();
     activatePending = false;
     restartRequested = false;
-    lastRetriggerCell = -1.0;
+    retriggerGrid.reset();
 }
 
 void StutterBase::onActivate (const ProcessContext& ctx) noexcept
@@ -70,7 +70,7 @@ void StutterBase::process (const StereoBlock& io, const float* params, const Pro
     if (activatePending)
     {
         activatePending = false;
-        lastRetriggerCell = -1.0;
+        retriggerGrid.reset();
         capture (ctx, 0);
     }
 
@@ -79,13 +79,8 @@ void StutterBase::process (const StereoBlock& io, const float* params, const Pro
 
     for (int i = 0; i < io.numSamples; ++i)
     {
-        if (gridRetrigger)
-        {
-            const double cell = std::floor (ctx.transport.ppqAt (i) / grid + 1.0e-9);
-            if (lastRetriggerCell >= 0.0 && cell > lastRetriggerCell)
-                capture (ctx, i);
-            lastRetriggerCell = cell;
-        }
+        if (gridRetrigger && retriggerGrid.crossed (ctx.transport.ppqAt (i), grid))
+            capture (ctx, i);
 
         perSample (params, ctx, i);
 
@@ -254,7 +249,7 @@ void StutterQ::onCapture (const ProcessContext& ctx, int i) noexcept
 {
     captureIndex = (double) (ctx.blockStartIndex + i);
     captureQuarter = ctx.transport.ppqAt (i);
-    lastStepCell = -1.0; // first perSample() initialises the rate
+    lastStepCell = kNoCell; // first perSample() initialises the rate
     patternIndex = 0;
 }
 
@@ -355,7 +350,7 @@ void StutterQ::perSample (const float* p, const ProcessContext& ctx, int i) noex
     const int fastIdx = rateIndexFromNorm (p[RateFast]);
     const double before = mode == QuantizeMode::Free ? freeLength : (double) k;
 
-    if (lastStepCell < 0.0)
+    if (lastStepCell == kNoCell)
     {
         // Fresh capture: start at the closest rate, no pattern movement.
         const auto set = (RateSet) kStutterQParams[RateSetP].toIndex (p[RateSetP]);

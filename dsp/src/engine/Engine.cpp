@@ -58,6 +58,7 @@ void Engine::prepare (double sr, QualityMode mode)
     routingHold = 0;
     routingApplied = false;
     morphJump = -1;
+    firstBlock = true;
     wasPlaying = false;
 }
 
@@ -118,6 +119,15 @@ void Engine::processBlock (const StereoBlock& io, const TransportInfo& transport
     const bool forceOff = s.stopWithHost && ! transport.isPlaying;
 
     // 0. Input gain (before everything, including the shared buffer).
+    if (firstBlock)
+    {
+        inputGainSmoother.setCurrentAndTarget (std::pow (10.0f, s.inputGainDb / 20.0f));
+        mixSmoother.setCurrentAndTarget (std::clamp (s.globalMix, 0.0f, 1.0f));
+        gainSmoother.setCurrentAndTarget (std::pow (10.0f, s.outputGainDb / 20.0f));
+        firstBlock = false;
+    }
+    if (const int owners = morphOwnerRequest.exchange (-1); owners >= 0)
+        arbiter.setMorphOwnedMask ((uint32_t) owners, s.knobs.data(), s.morph);
     inputGainSmoother.setTarget (std::pow (10.0f, s.inputGainDb / 20.0f));
     float inPeak = 0.0f;
     for (int i = 0; i < n; ++i)
@@ -125,7 +135,10 @@ void Engine::processBlock (const StereoBlock& io, const TransportInfo& transport
         const float g = inputGainSmoother.next();
         for (int c = 0; c < kNumChannels; ++c)
         {
-            io.ch[c][i] *= g;
+            // A broken sample (NaN, infinity) from the host or another plugin
+            // must never get into the effects' memories.
+            const float x = io.ch[c][i];
+            io.ch[c][i] = std::abs (x) < 1.0e6f ? x * g : 0.0f;
             inPeak = std::max (inPeak, std::abs (io.ch[c][i]));
         }
     }
@@ -165,7 +178,7 @@ void Engine::processBlock (const StereoBlock& io, const TransportInfo& transport
         const int target = Morph::jumpTarget (morphNow, ms);
         if (ms.glide || target < 0 || morphJump < 0 || ! ms.stored[(size_t) morphJump] || ms.jumpSync.isOff())
             morphJump = target;
-        else if (target != morphJump && KeySync::samplesToNextGrid (t, ms.jumpSync, 0) < m)
+        else if (target != morphJump && KeySync::gridLineWithin (t, ms.jumpSync, m))
             morphJump = target;
         guiMorph.store (morphNow, std::memory_order_relaxed);
         guiMorphJump.store (ms.glide ? -1 : morphJump, std::memory_order_relaxed);
@@ -176,6 +189,7 @@ void Engine::processBlock (const StereoBlock& io, const TransportInfo& transport
             effectiveKnobs[(size_t) k] = std::clamp (arbitrated[k] + modulation.knobOffset (k), 0.0f, 1.0f);
             guiKnobs[(size_t) k].store (effectiveKnobs[(size_t) k], std::memory_order_relaxed);
         }
+        morphOwned.store (arbiter.morphOwnedMask(), std::memory_order_relaxed);
         for (int src = 0; src < kNumModSources; ++src)
             guiSources[(size_t) src].store (modulation.sourceValue (src), std::memory_order_relaxed);
 

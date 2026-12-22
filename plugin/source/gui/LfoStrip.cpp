@@ -89,9 +89,26 @@ void LfoPanel::attachRate()
 void LfoPanel::rebuild()
 {
     const auto& s = ctx.proc.getState().modulation.lfos[(size_t) lfo];
+    int waveId = 0;
     for (int i = 0; i < 6; ++i)
         if (kWaves[i].first == s.wave)
-            wave.setSelectedId (i + 1, dontSendNotification);
+            waveId = i + 1;
+    wave.setSelectedId (waveId, dontSendNotification);
+    if (waveId == 0) // set by a preset, not in the menu
+        wave.setText (s.wave == LfoWave::Custom ? "Custom" : "Smooth random", dontSendNotification);
+
+    // Rings on Rate / Amount: other LFOs that modulate this one.
+    const auto& mod = ctx.proc.getState().modulation;
+    std::vector<ParamKnob::Ring> rateRings, amountRings;
+    for (int a = 0; a < mod.numAssignments; ++a)
+    {
+        const auto& m = mod.assignments[(size_t) a];
+        const float d = std::abs (m.depth) * 0.5f;
+        if (m.slot == lfo && (m.target == ModTarget::LfoRate || m.target == ModTarget::LfoAmount))
+            (m.target == ModTarget::LfoRate ? rateRings : amountRings).push_back ({ 0.5f - d, 0.5f + d, theme::lfoColour (m.source) });
+    }
+    rate.setRings (std::move (rateRings));
+    amount.setRings (std::move (amountRings));
     syncButton.setButtonText (s.sync ? "Sync" : "Hz");
     if (! rateAttached || s.sync != lastSync)
     {
@@ -169,9 +186,41 @@ void LfoPanel::showOptionsMenu()
         smooth.addItem (30 + i, String (roundToInt (smooths[i] * 100)) + "%", true, std::abs (s.smooth - smooths[i]) < 0.01f);
     menu.addSubMenu ("Smooth", smooth);
 
-    menu.showMenuAsync (PopupMenu::Options().withTargetComponent (this), [this, smooths] (int id) {
+    // What modulates this LFO: depth and removal (it has no other place).
+    constexpr int kMatrixBase = 1000;
+    const float depths[] = { 1.0f, 0.5f, 0.3f, 0.1f, -0.1f, -0.3f, -0.5f, -1.0f };
+    const auto& mod = ctx.proc.getState().modulation;
+    bool any = false;
+    for (int a = 0; a < mod.numAssignments; ++a)
+    {
+        const auto& m = mod.assignments[(size_t) a];
+        if (m.slot != lfo || (m.target != ModTarget::LfoRate && m.target != ModTarget::LfoAmount))
+            continue;
+        if (! any)
+            menu.addSectionHeader ("Modulated by");
+        any = true;
+        PopupMenu sub;
+        for (int i = 0; i < 8; ++i)
+            sub.addItem (kMatrixBase + a * 10 + i, String (roundToInt (depths[i] * 100.0f)) + "%", true, std::abs (m.depth - depths[i]) < 0.005f);
+        sub.addSeparator();
+        sub.addItem (kMatrixBase + a * 10 + 9, "Remove");
+        menu.addSubMenu (Mappings::sourceName (m.source) + (m.target == ModTarget::LfoRate ? " -> Rate" : " -> Amount"), sub);
+    }
+    menu.showMenuAsync (PopupMenu::Options().withTargetComponent (this), [this, smooths, depths] (int id) {
         if (id <= 0)
             return;
+        if (id >= kMatrixBase)
+        {
+            Mappings::Entry entry;
+            entry.kind = Mappings::Entry::Kind::Matrix;
+            entry.matrixIndex = (id - kMatrixBase) / 10;
+            const int choice = (id - kMatrixBase) % 10;
+            if (choice == 9)
+                Mappings::remove (ctx.proc, entry);
+            else if (choice < 8)
+                Mappings::setAmount (ctx.proc, entry, depths[choice]);
+            return;
+        }
         ctx.proc.modifyState ("LFO options", [this, id, smooths] (PluginState& st) {
             auto& l = st.modulation.lfos[(size_t) lfo];
             if (id == 1) l.trigger = LfoTrigger::Free;
@@ -192,14 +241,14 @@ EnvelopePanel::EnvelopePanel (EditorContext& c) : ctx (c), handle (DragSource::l
     struct Def
     {
         ParamKnob* knob;
-        double lo, hi, skewMid;
+        double lo, hi, skewMid, standard;
         const char* unit;
         std::function<void (EnvelopeSettings&, float)> set;
     };
     const Def defs[] = {
-        { &attack, 0.1, 200.0, 10.0, " ms", [] (EnvelopeSettings& e, float v) { e.attackMs = v; } },
-        { &release, 5.0, 2000.0, 150.0, " ms", [] (EnvelopeSettings& e, float v) { e.releaseMs = v; } },
-        { &gain, -12.0, 24.0, 0.0, " dB", [] (EnvelopeSettings& e, float v) { e.gainDb = v; } },
+        { &attack, 0.1, 200.0, 10.0, 10.0, " ms", [] (EnvelopeSettings& e, float v) { e.attackMs = v; } },
+        { &release, 5.0, 2000.0, 150.0, 150.0, " ms", [] (EnvelopeSettings& e, float v) { e.releaseMs = v; } },
+        { &gain, -12.0, 24.0, 0.0, 0.0, " dB", [] (EnvelopeSettings& e, float v) { e.gainDb = v; } },
     };
     for (const auto& d : defs)
     {
@@ -208,6 +257,7 @@ EnvelopePanel::EnvelopePanel (EditorContext& c) : ctx (c), handle (DragSource::l
         if (d.lo > 0.0)
             s.setSkewFactorFromMidPoint (d.skewMid);
         const String unit = d.unit;
+        s.setDoubleClickReturnValue (true, d.standard);
         s.textFromValueFunction = [unit] (double v) { return String (v, v < 10.0 ? 1 : 0) + unit; };
         s.onDragStart = [this] { ctx.proc.beginUndoStep(); };
         s.onDragEnd = [this] { ctx.proc.endUndoStep(); };

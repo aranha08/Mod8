@@ -42,6 +42,7 @@ private:
     std::array<double, 2> toneState {}, lastWet {};
     InternalLfo lfo;
     OnePoleSmoother delaySmooth;
+    std::array<double, 2> sweptSmooth {}; // samples
     bool first = true;
 };
 
@@ -100,6 +101,7 @@ private:
     SincInterpolator sinc;
     RingBuffer line;
     InternalLfo lfo;
+    std::array<double, kMaxVoices> delaySmooth {}; // samples, < 0 = not set yet
     float lastWet = 0.0f;
 };
 

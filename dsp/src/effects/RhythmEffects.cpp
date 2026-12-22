@@ -270,7 +270,10 @@ void RhythmTime::process (const StereoBlock& io, const float* p, const ProcessCo
     const HistoryBuffer& h = *ctx.history;
     fadeLength = std::max (1, (int) std::lround ((isSmooth (p) ? 0.010 : 0.001) * sampleRate));
     const double spq = ctx.transport.samplesPerQuarter();
-
+    // Look-backs reach as far as the shared buffer length, 8 beats at most.
+    const bool chain = kTimeParams[Source].toIndex (p[Source]) == 1;
+    const double reachQ = chain ? kMaxLookbackQuarters
+                                : std::min (kMaxLookbackQuarters, (double) h.lengthSamples (ctx.transport) / spq);
     // lag 0 = the slot's own input (keeps upstream effects); otherwise the
     // global history, or the dry input where it has not been recorded.
     auto read = [&] (int ch, int i, int64_t lag) -> float {
@@ -284,7 +287,7 @@ void RhythmTime::process (const StereoBlock& io, const float* p, const ProcessCo
     {
         StepInfo info;
         const float steps = tick (p, ctx, i, info);
-        const double lagQ = std::min ((double) std::lround (steps) * info.stepLength / spq, kMaxLookbackQuarters);
+        const double lagQ = std::min ((double) std::lround (steps) * info.stepLength / spq, reachQ);
         const auto lag = (int64_t) std::llround (lagQ * spq);
         if (lag != currentLag)
         {

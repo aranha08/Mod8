@@ -1,5 +1,6 @@
 #include "mod8/effects/CombEffect.h"
 
+#include "mod8/effects/DspBlocks.h"
 #include "mod8/effects/EffectUtils.h"
 
 #include <algorithm>
@@ -119,7 +120,9 @@ void CombEffect::process (const StereoBlock& io, const float* p, const ProcessCo
     {
         Channel& ch = channels[(size_t) c];
         const double cents = (c == 0 ? -0.5 : 0.5) * spreadCents;
-        const double targetDelay = sampleRate / (freq * std::pow (2.0, cents / 1200.0));
+        const double f = freq * std::pow (2.0, cents / 1200.0);
+        // Negative feedback rings at half the frequency (odd harmonics).
+        const double targetDelay = sampleRate / f - onePoleDelay (dampCoef, fb < 0.0f ? 0.5 * f : f, sampleRate);
         if (first)
             ch.delay.reset (targetDelay);
 

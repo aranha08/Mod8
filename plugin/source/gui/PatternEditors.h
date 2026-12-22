@@ -48,6 +48,8 @@ private:
     std::array<juce::TextButton, fx::RhythmBank::kNumPatterns> patternButtons;
     juce::Rectangle<int> gridArea, orderArea;
     bool drawing = false;
+    int lastDrawn = -1;      // step and value of the previous stroke position
+    float lastValue = 0.0f;
     int dragChip = -1, dragChipTo = -1;
     static std::optional<fx::RhythmPattern>& clipboard();
 };

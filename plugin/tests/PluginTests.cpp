@@ -1122,6 +1122,250 @@ TEST_CASE ("Plugin GUI: preset browser, favourites and header stepping")
     plugin::GlobalDefaults::file().deleteFile();
 }
 
+// --- Review (round 21): one test per bug found ---
+
+TEST_CASE ("Review plugin: sidechain works on a mono track")
+{
+    Rig r;
+    auto layouts = r.proc.getBusesLayout();
+    layouts.inputBuses.getReference (0) = juce::AudioChannelSet::mono();
+    layouts.inputBuses.getReference (1) = juce::AudioChannelSet::stereo();
+    CHECK (r.proc.setBusesLayout (layouts));
+    r.proc.prepareToPlay (48000.0, 512);
+    r.proc.modifyState ("sc", [] (PluginState& s) { s.modulation.envelope.useSidechain = true; });
+    juce::AudioBuffer<float> buf (3, 512); // main, sidechain left, sidechain right
+    juce::MidiBuffer midi;
+    for (int b = 0; b < 40; ++b)
+    {
+        buf.clear();
+        for (int i = 0; i < 512; ++i)
+            buf.setSample (1, i, 0.5f); // only the sidechain's left channel sounds
+        r.proc.processBlock (buf, midi);
+    }
+    CHECK (r.proc.getEngine().getModulation().sourceValue (kEnvelopeSource) > -0.1f);
+}
+
+TEST_CASE ("Review plugin: bypass keeps the reported latency")
+{
+    Rig r;
+    r.proc.setQualityMode (QualityMode::Quality);
+    const int latency = r.proc.getLatencySamples();
+    juce::AudioBuffer<float> buf (2, 512);
+    juce::MidiBuffer midi;
+    buf.clear();
+    buf.setSample (0, 0, 1.0f);
+    buf.setSample (1, 0, 1.0f);
+    r.proc.processBlockBypassed (buf, midi);
+    CHECK_NEAR (buf.getSample (0, latency), 1.0, 1e-6);
+    CHECK_NEAR (buf.getSample (0, 0), 0.0, 1e-6);
+}
+
+TEST_CASE ("Review plugin: typed parameter values are understood")
+{
+    Rig r;
+    CHECK_NEAR (r.param ("mix")->getValueForText ("50%"), 0.5, 1e-4);
+    CHECK_NEAR (r.param ("knob1")->getValueForText ("25 %"), 0.25, 1e-4);
+    int wrong = 0;
+    for (const auto& info : ParameterLayout::get().all())
+    {
+        if (info.slot > 0)
+            continue;
+        auto* p = r.proc.hostParameter (ParameterLayout::get().indexOf (info.id));
+        for (float v : { 0.2f, 0.5f, 0.8f })
+        {
+            const auto text = p->getText (p->convertTo0to1 (p->convertFrom0to1 (v)), 64);
+            const auto back = p->getText (p->getValueForText (text), 64);
+            if (back != text && ++wrong <= 5)
+                std::printf ("    %s: \"%s\" is read as \"%s\"\n", info.id.toRawUTF8(), text.toRawUTF8(), back.toRawUTF8());
+        }
+    }
+    if (wrong > 0)
+        std::printf ("    %d values are misread\n", wrong);
+    CHECK (wrong == 0);
+}
+
+TEST_CASE ("Review plugin: an effect preset without a bank brings the factory patterns")
+{
+    Rig r;
+    r.proc.setEffect (0, r.effect ("mod8.rhythm.volume"));
+    const auto preset = r.proc.createEffectPreset (0); // factory patterns
+    auto bank = std::make_shared<fx::RhythmBank> (*fx::makeFactoryBank (fx::RhythmType::Volume));
+    bank->orderLength = 3;
+    r.proc.setRhythmBank (0, 0, bank);
+    r.proc.loadEffectPreset (0, preset);
+    CHECK (r.proc.getState().slots[0].rhythmBanks[0] == nullptr);
+}
+
+TEST_CASE ("Review plugin: modulation belongs to the effect it was made for")
+{
+    Rig r;
+    r.proc.setEffect (0, r.effect ("mod8.filter"));
+    CHECK (gui::Mappings::dropOnParam (r.proc, gui::DragSource::parse (gui::DragSource::lfo (0)), 0, 1));
+    const auto matrix = [&r] {
+        int n = 0;
+        for (const auto& e : gui::Mappings::forSlot (r.proc, 0))
+            n += e.kind == gui::Mappings::Entry::Kind::Matrix ? 1 : 0;
+        return n;
+    };
+    CHECK (matrix() == 1);
+    r.proc.setEffect (0, r.effect ("mod8.stutter.r"));
+    CHECK (matrix() == 0); // the new effect's parameter 1 is something else
+    const auto saved = r.stateString();
+    r.proc.setEffect (0, r.effect ("mod8.filter"));
+    CHECK (matrix() == 1); // and it is back with the filter
+    Rig b;
+    b.proc.setStateInformation (saved.toRawUTF8(), (int) saved.getNumBytesAsUTF8());
+    CHECK (b.stateString() == saved);
+}
+
+TEST_CASE ("Review plugin: dropping an LFO twice on a knob maps it once")
+{
+    Rig r;
+    const auto lfo = gui::DragSource::parse (gui::DragSource::lfo (2));
+    gui::Mappings::dropOnTarget (r.proc, lfo, ModTarget::Knob, 0);
+    gui::Mappings::dropOnTarget (r.proc, lfo, ModTarget::Knob, 0);
+    CHECK (r.proc.getState().modulation.numAssignments == 1);
+}
+
+TEST_CASE ("Review plugin: a project reopens with the Morph still in charge")
+{
+    Rig a;
+    a.proc.modifyState ("snap", [] (PluginState& s) {
+        s.morph.snapshots[0].fill (0.2f);
+        s.morph.snapshots[1].fill (0.8f);
+        s.morph.stored[0] = s.morph.stored[1] = true;
+    });
+    a.run (4);
+    a.param ("morph")->setValueNotifyingHost (1.0f);
+    a.run (8);
+    CHECK_NEAR (a.proc.getEngine().getGuiKnob (0), 0.8, 0.01);
+    const auto saved = a.stateString();
+    for (const bool loadFirst : { false, true })
+    {
+        Rig b;
+        if (! loadFirst)
+            b.run (4);
+        b.proc.setStateInformation (saved.toRawUTF8(), (int) saved.getNumBytesAsUTF8());
+        if (loadFirst)
+            b.proc.prepareToPlay (48000.0, 512); // hosts load the state before starting
+        b.run (8);
+        CHECK_NEAR (b.proc.getEngine().getGuiKnob (0), 0.8, 0.01);
+        b.proc.prepareToPlay (44100.0, 512); // and may prepare again at any time
+        b.run (8);
+        CHECK_NEAR (b.proc.getEngine().getGuiKnob (0), 0.8, 0.01);
+    }
+}
+
+TEST_CASE ("Review plugin: broken values in a preset file are repaired")
+{
+    Rig a;
+    a.proc.setEffect (0, a.effect ("mod8.filter"));
+    auto v = juce::JSON::parse (a.stateString());
+    auto st = v["state"];
+    st["routing"].getDynamicObject()->setProperty ("order", juce::Array<juce::var> { 0, 0, 0, 3, 99, 5, 6, 7 });
+    st["settings"].getDynamicObject()->setProperty ("keyRoot", 300);
+    st["settings"].getDynamicObject()->setProperty ("bufferBars", -4);
+    st["settings"].getDynamicObject()->setProperty ("keyScale", 77);
+    (*st["modulation"]["lfos"].getArray())[0].getDynamicObject()->setProperty ("wave", 1234);
+    (*st["modulation"]["lfos"].getArray())[0].getDynamicObject()->setProperty ("retriggerSlot", 400);
+    Rig b;
+    const auto text = juce::JSON::toString (v);
+    b.proc.setStateInformation (text.toRawUTF8(), (int) text.getNumBytesAsUTF8());
+    const auto& s = b.proc.getState();
+    std::set<int> slots (s.routing.order.begin(), s.routing.order.end());
+    CHECK (slots.size() == (size_t) kNumSlots); // every slot exactly once
+    CHECK (s.settings.keyRoot >= 0 && s.settings.keyRoot < 12);
+    CHECK (s.settings.bufferBars >= 1 && s.settings.bufferBars <= 8);
+    CHECK (s.settings.keyScale >= 0 && s.settings.keyScale < 20);
+    CHECK ((int) s.modulation.lfos[0].wave >= 0 && (int) s.modulation.lfos[0].wave <= (int) LfoWave::Custom);
+    CHECK (s.modulation.lfos[0].retriggerSlot >= 0 && s.modulation.lfos[0].retriggerSlot < kNumSlots);
+    b.run (4);
+}
+
+TEST_CASE ("Review plugin: every instance randomises differently")
+{
+    std::set<float> values;
+    for (int k = 0; k < 3; ++k)
+    {
+        Rig r;
+        r.proc.setEffect (0, r.effect ("mod8.filter"));
+        r.proc.randomizeSlot (0, false, false);
+        values.insert (r.param ("s1_filter_cutoff")->getValue());
+    }
+    CHECK (values.size() == 3);
+}
+
+TEST_CASE ("Review plugin: undo keeps the window size")
+{
+    Rig r;
+    r.proc.setEffect (0, r.effect ("mod8.filter"));
+    r.proc.setZoomPreference (1.5f);
+    CHECK (r.proc.undo());
+    CHECK_NEAR (r.proc.getState().settings.zoom, 1.5, 1e-6);
+}
+
+TEST_CASE ("Review plugin GUI: one tab lit, and a snapshot click only recalls that one")
+{
+    Rig r;
+    setEnv ("MOD8_NO_OPENGL", "1");
+    r.proc.modifyState ("snap", [] (PluginState& s) {
+        for (int k = 0; k < 3; ++k)
+        {
+            s.morph.snapshots[(size_t) k].fill (0.3f * (float) k);
+            s.morph.stored[(size_t) k] = true;
+        }
+    });
+    std::unique_ptr<juce::AudioProcessorEditor> editor (r.proc.createEditor());
+    // What a real mouse click does with a radio button.
+    const auto click = [] (juce::Button& b) { b.setToggleState (true, juce::sendNotification); };
+    const auto lit = [] (juce::Component& parent, const juce::StringArray& names) {
+        int n = 0;
+        for (auto* b : findAll<juce::TextButton> (parent))
+            if (names.contains (b->getButtonText()) && b->getToggleState())
+                ++n;
+        return n;
+    };
+    auto& header = *findAll<gui::HeaderBar> (*editor)[0];
+    for (const char* tab : { "Edit", "Morph", "Main" })
+        for (auto* b : findAll<juce::TextButton> (header))
+            if (b->getButtonText() == tab)
+            {
+                click (*b);
+                CHECK (b->getToggleState());
+                CHECK (lit (header, { "Main", "Edit", "Routing", "Morph", "Settings" }) == 1);
+            }
+
+    // Snapshot buttons: the Morph fader moves once, straight to the clicked one.
+    auto& panel = *findAll<gui::GlobalPanel> (*editor)[0];
+    std::vector<juce::TextButton*> snaps;
+    for (auto* b : findAll<juce::TextButton> (panel))
+        if (b->getButtonText().containsOnly ("0123456789"))
+            snaps.push_back (b);
+    CHECK (snaps.size() == 16);
+    click (*snaps[1]);
+    r.param ("morph")->setValueNotifyingHost (0.9f); // moved by hand since
+    struct Watch final : juce::AudioProcessorParameter::Listener
+    {
+        void parameterValueChanged (int, float v) override { seen.push_back (v); }
+        void parameterGestureChanged (int, bool) override {}
+        std::vector<float> seen;
+    } watch;
+    r.param ("morph")->addListener (&watch);
+    click (*snaps[2]);
+    r.param ("morph")->removeListener (&watch);
+    CHECK (watch.seen.size() == 1 && std::abs (watch.seen[0] - 1.0f) < 1e-6f);
+
+    // Recall also works when the fader is already there but the knobs were moved.
+    r.run (8);
+    CHECK_NEAR (r.proc.getEngine().getGuiKnob (0), 0.6, 0.01);
+    r.param ("knob1")->setValueNotifyingHost (0.05f);
+    r.run (8);
+    CHECK_NEAR (r.proc.getEngine().getGuiKnob (0), 0.05, 0.01);
+    snaps[2]->onClick();
+    r.run (8);
+    CHECK_NEAR (r.proc.getEngine().getGuiKnob (0), 0.6, 0.01);
+}
+
 // Offline audit of the factory content: renders a drum loop with a chord
 // through every preset (each Morph scene, then silence) and every effect
 // preset, and writes a report. Run: mod8_plugin_tests --audit-factory report.md

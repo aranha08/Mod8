@@ -44,10 +44,7 @@ public:
     void reset (uint64_t seed = 1) noexcept
     {
         freePhase = 0.0;
-        rng.seed (seed);
-        randA = rng.bipolar();
-        randB = rng.bipolar();
-        lastCycle = 0.0;
+        randomSeed = seed;
     }
 
     // Sets up the rate for this block. Call once per block.
@@ -68,19 +65,9 @@ public:
     {
         double cycles;
         if (songLocked)
-            cycles = transport.ppqAt (i) / periodQuarters;
-        else
-            cycles = freePhase;
+            freePhase = transport.ppqAt (i) / periodQuarters; // carries on from here when the song stops
+        cycles = freePhase;
         freePhase += increment;
-
-        // New random targets on each cycle.
-        const double c = std::floor (cycles);
-        if (c != lastCycle)
-        {
-            lastCycle = c;
-            randA = randB;
-            randB = rng.bipolar();
-        }
         return cycles;
     }
 
@@ -88,7 +75,8 @@ public:
     float value (Wave w, double cycles, double offset = 0.0) const noexcept
     {
         double p = cycles + offset;
-        p -= std::floor (p);
+        const double cycle = std::floor (p);
+        p -= cycle;
         switch (w)
         {
             case Wave::Sine:     return (float) std::sin (2.0 * kPi * p);
@@ -97,19 +85,30 @@ public:
             case Wave::SawDown:  return (float) (1.0 - 2.0 * p);
             case Wave::Random:
             {
+                // One fixed random value per cycle, so every voice and
+                // channel moves smoothly whatever its phase offset.
                 const float s = (float) (0.5 - 0.5 * std::cos (kPi * p));
-                return randA + s * (randB - randA);
+                const float a = randomAt ((int64_t) cycle), b = randomAt ((int64_t) cycle + 1);
+                return a + s * (b - a);
             }
         }
         return 0.0f;
     }
 
 private:
+    float randomAt (int64_t cycle) const noexcept
+    {
+        uint64_t x = (uint64_t) cycle * 0x9E3779B97F4A7C15ull + randomSeed * 0xD1B54A32D192ED03ull;
+        x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+        x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+        x ^= x >> 31;
+        return (float) (x >> 40) * (1.0f / 8388608.0f) - 1.0f; // -1..1
+    }
+
     TransportInfo transport;
-    double periodQuarters = 1.0, increment = 0.0, freePhase = 0.0, lastCycle = 0.0;
+    double periodQuarters = 1.0, increment = 0.0, freePhase = 0.0;
     bool songLocked = false;
-    Random rng;
-    float randA = 0.0f, randB = 0.0f;
+    uint64_t randomSeed = 1;
 };
 
 } // namespace mod8::fx

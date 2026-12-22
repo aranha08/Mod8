@@ -45,6 +45,8 @@ std::vector<Mappings::Entry> Mappings::forSlot (const Mod8Processor& proc, int s
         const auto& m = st.modulation.assignments[(size_t) a];
         if (m.slot != slot || (m.target != ModTarget::SlotParam && m.target != ModTarget::Knob))
             continue;
+        if (m.target == ModTarget::SlotParam && m.effect >= 0 && m.effect != s.effect)
+            continue; // made for another effect: rests until that one is back
         out.push_back ({ Entry::Kind::Matrix, a, m.source, slot, m.param, m.depth, m.unipolar, {}, sourceName (m.source),
                          m.target == ModTarget::Knob ? juce::String ("Main knob") : paramName (proc, slot, m.param),
                          sourceColour (m.source) });
@@ -112,11 +114,13 @@ bool Mappings::dropOnParam (Mod8Processor& proc, const DragSource& src, int slot
             for (int a = 0; a < mod.numAssignments; ++a)
             {
                 const auto& m = mod.assignments[(size_t) a];
-                if (m.source == src.index && m.target == ModTarget::SlotParam && m.slot == slot && m.param == param)
+                if (m.source == src.index && m.target == ModTarget::SlotParam && m.slot == slot && m.param == param
+                    && (m.effect < 0 || m.effect == s.slots[(size_t) slot].effect))
                     return; // already mapped
             }
             if (mod.numAssignments < kMaxModAssignments)
-                mod.assignments[(size_t) mod.numAssignments++] = { src.index, ModTarget::SlotParam, slot, param, 0.3f, false };
+                mod.assignments[(size_t) mod.numAssignments++] = { src.index, ModTarget::SlotParam, slot, param, 0.3f, false,
+                                                                    s.slots[(size_t) slot].effect };
         });
         return true;
     }
@@ -131,6 +135,12 @@ bool Mappings::dropOnTarget (Mod8Processor& proc, const DragSource& src, ModTarg
         return false; // an LFO does not modulate itself
     proc.modifyState ("Map modulation", [&] (PluginState& s) {
         auto& mod = s.modulation;
+        for (int a = 0; a < mod.numAssignments; ++a)
+        {
+            const auto& m = mod.assignments[(size_t) a];
+            if (m.source == src.index && m.target == target && m.slot == slot)
+                return; // already mapped
+        }
         if (mod.numAssignments < kMaxModAssignments)
             mod.assignments[(size_t) mod.numAssignments++] = { src.index, target, slot, 0, target == ModTarget::Knob ? 0.5f : 0.3f,
                                                                 target == ModTarget::Knob };

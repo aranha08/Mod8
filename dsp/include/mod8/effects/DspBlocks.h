@@ -12,6 +12,14 @@
 namespace mod8::fx
 {
 
+// Delay (samples) of a one-pole low-pass y = v + a (y - v) at `freq`. Tuned
+// feedback loops subtract it from their delay, or damping makes them flat.
+inline double onePoleDelay (double a, double freq, double sampleRate) noexcept
+{
+    const double w = 2.0 * 3.14159265358979323846 * freq / sampleRate;
+    return w > 0.0 ? std::atan2 (a * std::sin (w), 1.0 - a * std::cos (w)) / w : 0.0;
+}
+
 // Mono ring buffer with integer, Hermite and windowed-sinc reads.
 // Delays are measured from the most recently written sample (delay 0 = it).
 class RingBuffer
