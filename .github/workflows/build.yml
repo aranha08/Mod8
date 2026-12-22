@@ -1,0 +1,115 @@
+# Mod8 builds (VST3 for macOS and Windows) and tests. macOS and Windows only.
+# Builds are named after the project version: 2.0.0 -> "Mod8 v2", 2.1.0 -> "Mod8 v2.1".
+# A tag v2, v2.1, ... also publishes a GitHub pre-release with the zips.
+
+name: Build Mod8
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  JUCE_TAG: "8.0.15"
+
+jobs:
+  build:
+    name: VST3 (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-14
+            configure: -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+            exe: ""
+            testdir: build/tests
+          - name: Windows
+            os: windows-2022
+            configure: -A x64
+            exe: .exe
+            testdir: build/tests/Release
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: JUCE
+        run: git clone --depth 1 --branch "$JUCE_TAG" https://github.com/juce-framework/JUCE.git external/JUCE
+      - name: Build name from the project version
+        run: |
+          major=$(sed -nE 's/^project\(Mod8 VERSION ([0-9]+)\.([0-9]+)\.([0-9]+).*/\1/p' CMakeLists.txt)
+          minor=$(sed -nE 's/^project\(Mod8 VERSION ([0-9]+)\.([0-9]+)\.([0-9]+).*/\2/p' CMakeLists.txt)
+          if [ "$minor" = "0" ]; then short="v${major}"; else short="v${major}.${minor}"; fi
+          echo "MOD8_BUILD=Mod8-${short}" >> "$GITHUB_ENV"
+          echo "MOD8_TITLE=Mod8 ${short}" >> "$GITHUB_ENV"
+          echo "Building Mod8 ${short}"
+      - name: Configure
+        run: cmake -B build -DMOD8_BUILD_PLUGIN=ON -DMOD8_BUILD_TESTS=ON ${{ matrix.configure }}
+      - name: Build
+        run: cmake --build build --config Release --parallel 4 --target Mod8_VST3 mod8_tests mod8_plugin_tests
+      - name: DSP tests
+        run: ${{ matrix.testdir }}/mod8_tests${{ matrix.exe }}
+      - name: Plugin tests
+        run: build/plugin/mod8_plugin_tests_artefacts/Release/mod8_plugin_tests${{ matrix.exe }}
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cd build/plugin/Mod8_artefacts/Release/VST3
+          codesign --force --deep --sign - Mod8.vst3   # ad-hoc: runs on Apple Silicon, not notarized
+          lipo -info Mod8.vst3/Contents/MacOS/Mod8
+          ditto -c -k --keepParent Mod8.vst3 "$GITHUB_WORKSPACE/${MOD8_BUILD}-macOS.zip"
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: Compress-Archive -Path build/plugin/Mod8_artefacts/Release/VST3/Mod8.vst3 -DestinationPath "$env:MOD8_BUILD-Windows.zip"
+
+      - name: pluginval
+        continue-on-error: true
+        run: |
+          mkdir -p pluginval-logs
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            curl -sSL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+            unzip -q pv.zip
+            pv=pluginval.app/Contents/MacOS/pluginval
+          else
+            curl -sSL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+            unzip -q pv.zip
+            pv=./pluginval.exe
+          fi
+          "$pv" --strictness-level 5 --validate-in-process --skip-gui-tests --output-dir pluginval-logs \
+            --validate build/plugin/Mod8_artefacts/Release/VST3/Mod8.vst3
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.MOD8_BUILD }}-${{ matrix.name }}
+          path: ${{ env.MOD8_BUILD }}-${{ matrix.name }}.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pluginval-${{ matrix.name }}
+          path: pluginval-logs
+
+  release:
+    name: Pre-release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Mod8-*
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          gh release create "$tag" Mod8-*.zip --repo "$GITHUB_REPOSITORY" --prerelease \
+            --title "Mod8 ${tag}" \
+            --notes "Test build Mod8 ${tag} (VST3, macOS universal and Windows x64). Not notarized: see the README for installing on macOS."
