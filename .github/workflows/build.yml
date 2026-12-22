@@ -21,8 +21,8 @@ jobs:
       matrix:
         include:
           - name: macOS
-            os: macos-15-intel  # arm64 runners had no capacity; the build is still universal
-            configure: -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
+            os: macos-15  # Apple Silicon runner
+            configure: -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0
             exe: ""
             testdir: build/tests
           - name: Windows
@@ -112,4 +112,4 @@ jobs:
           tag="${GITHUB_REF_NAME}"
           gh release create "$tag" Mod8-*.zip --repo "$GITHUB_REPOSITORY" --prerelease \
             --title "Mod8 ${tag}" \
-            --notes "Test build Mod8 ${tag} (VST3, macOS universal and Windows x64). Not notarized: see the README for installing on macOS."
+            --notes "Test build Mod8 ${tag} (VST3, macOS Apple Silicon and Windows x64). Not notarized: see the README for installing on macOS."

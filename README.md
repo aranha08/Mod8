@@ -12,7 +12,7 @@ performance effects like Turnado, Stutter Edit and MRhythmizer.
 - Live mode (zero latency) or Quality mode (6.8 ms)
 - 100 factory presets with Morph scenes, 125 effect presets, pattern banks, a preset browser
 
-Formats: VST3 for macOS (Apple Silicon and Intel) and Windows.
+Formats: VST3 for macOS (Apple Silicon) and Windows (x64).
 
 ## Installing a test build
 
